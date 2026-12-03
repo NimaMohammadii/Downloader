@@ -51,9 +51,9 @@ async function run({ routes = {}, env = {}, link = 'https://www.instagram.com/st
     throw Error('Unexpected request ' + url.pathname);
   };
   const request = new Request('https://worker/telegram/webhook', { method: 'POST', headers: {
-    'x-telegram-bot-api-secret-token': 'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1', 'content-type': 'application/json',
+    'x-telegram-bot-api-secret-token': 'fixture-telegram-webhook-value', 'content-type': 'application/json',
   }, body: JSON.stringify({ update_id: 123, message: { message_id: 7, from: { id: 1 }, chat: { id: 1 }, text: link } }) });
-  const response = await worker.fetch(request, { BOT_TOKEN: 'fictional-token', INSTAGRAM_SESSIONID: session, ...env }, {});
+  const response = await worker.fetch(request, { BOT_TOKEN: 'fictional-token', WEBHOOK_SECRET: 'fixture-telegram-webhook-value', INSTAGRAM_SESSIONID: session, ...env }, {});
   assert.equal(response.status, 200);
   return { requests, telegram, legacy: globalThis.legacy };
 }

@@ -116,7 +116,7 @@ export function localizePayload(payload: Record<string, unknown>, language = con
 
 export async function handleLanguageUpdate(request: Request, env: LanguageEnv): Promise<Response | null> {
   if (!env.BOT_TOKEN || request.method !== 'POST' || new URL(request.url).pathname !== '/telegram/webhook' ||
-      request.headers.get('x-telegram-bot-api-secret-token') !== (env.WEBHOOK_SECRET || 'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1')) return null;
+      !env.WEBHOOK_SECRET || request.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) return null;
   const update = await request.clone().json().catch(() => null) as any;
   const query = update?.callback_query;
   const message = query?.message || update?.message;

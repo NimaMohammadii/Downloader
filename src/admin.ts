@@ -1,3 +1,4 @@
+import { instagramDmStore } from "./zernio-instagram";
 import { createCacheUsage, saveCachedVideo, cacheStatistics, validCachedVideo, type CachedVideo } from "./cache-usage";
 import { telegramFileCacheRequest } from "./telegram-file-cache";
 export { telegramFileCache } from "./telegram-file-cache";
@@ -655,6 +656,7 @@ export class AdminStatsStore extends DurableObject<StoreEnv> {
   async alarm(): Promise<void> { await this.broadcasts.alarm(); }
 
   async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/instagram-dm-store" && request.method === "POST") return instagramDmStore(request, this.ctx.storage);
     if (new URL(request.url).pathname === "/youtube-subtitles") return subtitleSettings(request, this.ctx.storage);
     if (new URL(request.url).pathname === "/youtube-subtitle-access")
       return subtitleAccessSettings(request, this.ctx.storage, id => isAdmin(this.env, id));
@@ -1375,7 +1377,7 @@ export function formatAdminDashboard(summary: AdminSummary): string {
   ].join("\n");
 }
 
-export function adminDashboardKeyboard(): Record<string, unknown> {
+export function adminDashboardKeyboard(instagramDm = false): Record<string, unknown> {
   return {
     inline_keyboard: [
       [{ text: "📤 پیام همگانی", callback_data: "admin:broadcast" }],
@@ -1390,6 +1392,7 @@ export function adminDashboardKeyboard(): Record<string, unknown> {
       [{ text: "👤 فعالیت کاربران", callback_data: "admin:activity" }],
       [{ text: "API اینستاگرام", icon_custom_emoji_id: "5278573677900752088", callback_data: "admin:igapi" },
         { text: "عضویت اجباری چنل", callback_data: "admin:membership" }],
+      ...(instagramDm ? [[{ text: "دانلود از دایرکت اینستاگرام", callback_data: "admin:igdm" }]] : []),
       [{ text: "🔄 بروزرسانی آمار", callback_data: "admin:stats" }],
     ],
   };

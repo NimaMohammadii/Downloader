@@ -16,6 +16,7 @@ const { outputFiles } = await build({ external: ['node:async_hooks'],
   plugins: [{ name: 'instagram-platform', setup(build) {
     build.onResolve({ filter: /.*/ }, a => ({ path: a.path, namespace: 'test' }));
     build.onLoad({ filter: /.*/, namespace: 'test' }, a => {
+      if (a.path === './zernio-instagram') return { contents: 'export const instagramDmDeliveryGate = async () => null; export const instagramDmStart = async () => null; export const resolveInstagramDm = async () => [];', loader: 'js' };
       if (a.path === './start-message') return { contents: startSource, loader: 'ts' };
       if (a.path === './video-download-widget') return { contents: widgetSource, loader: 'ts' };
       if (a.path === './localization') return {contents:'export const withUserLanguage=async(_env,_id,action)=>action(); export const userLanguage=async()=>"fa"; export const translate=text=>text;'};
@@ -55,7 +56,7 @@ const { outputFiles } = await build({ external: ['node:async_hooks'],
   } }],
 });
 const mod = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
-const env = { BOT_TOKEN: 'fictional-bot-token', API_ID: '123', API_HASH: 'fictional-api-hash', INSTAGRAM_SESSIONID: '42%3Afictional-session',
+const env = { BOT_TOKEN: 'fictional-bot-token', WEBHOOK_SECRET: 'fixture-telegram-webhook-value', API_ID: '123', API_HASH: 'fictional-api-hash', INSTAGRAM_SESSIONID: '42%3Afictional-session',
   DOWNLOAD_POOL: {getByName(){return {async acquire(){return {instance:0,token:'test-lease'};},async release(){},async lookup(){return {instance:0};}};}} };
 const liveUrl = 'https://scontent.cdninstagram.com/live.mpd';
 const job = { id: 'igdl-42-7-42', chatId: 42, requestMessageId: 7, userId: 42, url: '', instagram: {kind:'live',broadcastId:'17900000000000001'} };
@@ -599,7 +600,7 @@ test('a restart event does not upload a missing or partial replay',async()=>{
 });
 
 async function webhook(callback){return mod.default.fetch(new Request('https://worker/telegram/webhook',{
-  method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1'},
+  method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'fixture-telegram-webhook-value'},
   body:JSON.stringify({update_id:1,callback_query:callback}),
 }),env,{});}
 
@@ -650,7 +651,7 @@ test('live webhook creates one deterministic job while ordinary Reels keep the o
   const jobs=[];
   const workerEnv={...env,YOUTUBE_DOWNLOAD_WORKFLOW:{async create(job){jobs.push(job);}}};
   const request=text=>new Request('https://worker/telegram/webhook',{method:'POST',
-    headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1'},
+    headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'fixture-telegram-webhook-value'},
     body:JSON.stringify({update_id:12,message:{message_id:7,chat:{id:42},from:{id:42},text}})});
   await mod.default.fetch(request('/live example'),workerEnv,{});
   assert.equal(jobs[0].id,job.id);assert.equal(jobs[0].params.instagram.username,'example');
@@ -681,7 +682,7 @@ test('song names and music commands queue music while URLs and admin commands ke
   const jobs=[];
   const workerEnv={...env,YOUTUBE_DOWNLOAD_WORKFLOW:{async create(job){jobs.push(job);}}};
   const request=(text,id)=>new Request('https://worker/telegram/webhook',{method:'POST',
-    headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1'},
+    headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'fixture-telegram-webhook-value'},
     body:JSON.stringify({update_id:id,message:{message_id:id,chat:{id:42},from:{id:42},text}})});
   await mod.default.fetch(request('Adele Hello',1),workerEnv,{});
   await mod.default.fetch(request('/music آهنگ فارسی',2),workerEnv,{});
@@ -748,7 +749,7 @@ test('Instagram cache reuse requires a fresh successful source access check', as
 
 async function mediaWebhook(message, workerEnv) {
   return mod.default.fetch(new Request('https://worker/telegram/webhook', { method:'POST',
-    headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1'},
+    headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'fixture-telegram-webhook-value'},
     body:JSON.stringify({update_id:20,message:{message_id:20,chat:{id:42,type:'private'},from:{id:42},...message}}),
   }),workerEnv,{});
 }
@@ -832,7 +833,7 @@ test('Instagram music buttons bind owner and selected carousel item; link comman
   assert.equal(jobs[0].params.instagram.recognizeMusic,true);
   assert.equal(jobs[0].params.instagram.videoIndex,1);
   const req=from=>new Request('https://worker/telegram/webhook',{method:'POST',
-    headers:{'x-telegram-bot-api-secret-token':'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1'},
+    headers:{'x-telegram-bot-api-secret-token':'fixture-telegram-webhook-value'},
     body:JSON.stringify({update_id:20,callback_query:{id:'button',from:{id:from},data:'igm|s|123|0|42',message:{message_id:55,chat:{id:42}}}})});
   await mod.default.fetch(req(99),workerEnv,{});assert.equal(jobs.length,1);
   await mod.default.fetch(req(42),workerEnv,{});assert.equal(jobs[1].params.instagram.mediaId,'123');

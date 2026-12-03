@@ -24,6 +24,7 @@ const { outputFiles } = await build({ external: ['node:async_hooks'],
       if (args.path === './telegram-file-cache') return {contents:fileCacheSource,loader:'ts'};
       if (args.path === './cache-usage') return { contents: cacheUsageSource, loader: 'ts' };
       if (args.path === './youtube-catalog') return { contents: catalogSource, loader: 'ts' };
+      if (args.path === './zernio-instagram') return { contents: 'export const instagramDmDeliveryGate = async () => null; export const instagramDmStart = async () => null; export const resolveInstagramDm = async () => [];', loader: 'js' };
       if (args.path === './start-message') return { contents: startSource, loader: 'ts' };
       if (args.path === './main') return { contents: 'export const handleAdminUserSearchReply = async () => null;' };
       if (args.path === './video-download-widget') return { contents: widgetSource, loader: 'ts' };
@@ -467,11 +468,11 @@ test('text and caption Pornhub links queue a deterministic direct-download job',
   const env = { BOT_TOKEN: 'fictional', YOUTUBE_DOWNLOAD_WORKFLOW: { async create(job) { jobs.push(job); } } };
   for (const field of ['text', 'caption']) {
     const request = new Request('https://worker/telegram/webhook', { method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1' },
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'fixture-telegram-webhook-value' },
       body: JSON.stringify({ update_id: 100, message: { message_id: 7, from: { id: 42 }, chat: { id: -42 },
         [field]: 'https://pornhub.com/embed/ph123' } }),
     });
-    assert.equal((await worker.fetch(request, env, {})).status, 200);
+    assert.equal((await worker.fetch(request, { ...env, WEBHOOK_SECRET: 'fixture-telegram-webhook-value' }, {})).status, 200);
   }
   assert.equal(jobs.length, 2);
   assert.equal(jobs[0].id, 'ytdl--42-7-42');

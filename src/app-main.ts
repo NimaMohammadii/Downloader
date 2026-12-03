@@ -1,3 +1,4 @@
+import { instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
 import { enforceRestriction } from "./restrictions";
@@ -6,7 +7,7 @@ import { publicError } from "./public-errors";
 import { handleBroadcastUpdate } from "./broadcast";
 import { handleInstagramVisit, enforceMembership } from "./membership";
 import { PUBLIC_ERROR_MESSAGE, telegramTextMotion, telegramCustomEmoji, type AdminStatsEnv } from "./admin";
-import youtubeWorker, { WEBHOOK_SECRET } from "./youtube-main";
+import youtubeWorker, { queueInstagramDm } from "./youtube-main";
 export { AdminStatsStore, DownloadPool, YoutubeDownloaderContainer, YoutubeDownloadWorkflow } from "./youtube-main";
 export { WebAppContainer } from "./web-app";
 import { handleWebAppRequest, type WebAppContainer } from "./web-app";
@@ -14,8 +15,9 @@ import { MINI_APP_HTML } from "./mini-app-ui";
 import { applyWebBackground } from "./web-mesh-background";
 import { applyWebViewport } from "./web-viewport";
 
-type Env = Partial<AdminStatsEnv> & {
+type Env = Partial<AdminStatsEnv> & InstagramDmEnv & {
   BOT_TOKEN: string;
+  YOUTUBE_DOWNLOAD_WORKFLOW: Parameters<typeof queueInstagramDm>[0]["YOUTUBE_DOWNLOAD_WORKFLOW"];
   WEB_APP_CONTAINER: DurableObjectNamespace<WebAppContainer>;
   WEBHOOK_SECRET?: string;
   MEMBERSHIP_CHANNEL?: string;
@@ -70,6 +72,8 @@ function disabledContainerResponse(request: Request): Response {
 const appWorker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const instagramDm = await instagramDmRequest(request, env, (dm, chatId) => queueInstagramDm(env, dm, chatId));
+    if (instagramDm) return instagramDm;
     const instagramVisit = await handleInstagramVisit(request, env);
     if (instagramVisit) return instagramVisit;
 
@@ -117,11 +121,7 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const trustedWebhook = new URL(request.url).pathname === "/telegram/webhook" && env.WEBHOOK_SECRET &&
       request.headers.get("x-telegram-bot-api-secret-token") === env.WEBHOOK_SECRET;
-    // Bandcamp diagnostics must also work with the existing fallback key.
-    // Keep other routes' error handling and all authentication rules unchanged.
-    const fallbackWebhook = !env.WEBHOOK_SECRET && new URL(request.url).pathname === "/telegram/webhook" &&
-      request.headers.get("x-telegram-bot-api-secret-token") === WEBHOOK_SECRET;
-    const update = trustedWebhook || fallbackWebhook ? await request.clone().json().catch(() => null) as any : null;
+    const update = trustedWebhook ? await request.clone().json().catch(() => null) as any : null;
     try {
       const actor = update?.callback_query?.from || update?.message?.from;
       const actorId = actor?.id;
@@ -134,7 +134,7 @@ export default {
       console.error("request failed", { type: error instanceof Error ? error.name : "unknown",
         ...(bandcamp ? { phase: "webhook", ...bandcampFailureDiagnostic(error, env) } : {}) });
       // Only trusted webhook updates may select a Telegram destination.
-      if ((trustedWebhook || (fallbackWebhook && bandcamp)) && update) {
+      if (trustedWebhook && update) {
         try {
           const message = update.message || update.callback_query?.message;
           if (message?.chat?.id) {

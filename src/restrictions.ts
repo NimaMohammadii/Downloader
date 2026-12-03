@@ -68,7 +68,7 @@ async function telegram(env: RestrictionEnv, method: string, payload: Record<str
 // Gate the trusted webhook before membership, caches, download commands and quality callbacks.
 export async function enforceRestriction(request: Request, env: RestrictionEnv): Promise<Response | null> {
   if (!env.ADMIN_STATS || !env.BOT_TOKEN || request.method !== "POST" || new URL(request.url).pathname !== "/telegram/webhook"
-      || request.headers.get("x-telegram-bot-api-secret-token") !== (env.WEBHOOK_SECRET || "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1")) return null;
+      || !env.WEBHOOK_SECRET || request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) return null;
   const update = await request.clone().json().catch(() => null) as any;
   const query = update?.callback_query;
   const actor = query?.from || update?.message?.from;

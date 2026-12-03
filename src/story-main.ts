@@ -46,7 +46,6 @@ export type StoryTarget =
 type MediaCandidate = { kind: "video" | "photo"; url: string; width: number; height: number; storyId?: string; variants?: MediaCandidate[] };
 type CookieJar = Map<string, string>;
 
-const WEBHOOK_SECRET = "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1";
 const BASE_URL = "https://downloader.vexaagent.workers.dev";
 const WEB_APP_ID = "936619743392459";
 const PRIVATE_APP_ID = "567067343352427";
@@ -1032,7 +1031,7 @@ export default {
     if (
       request.method === "POST" &&
       url.pathname === "/telegram/webhook" &&
-      request.headers.get("x-telegram-bot-api-secret-token") === (env.WEBHOOK_SECRET || WEBHOOK_SECRET)
+      env.WEBHOOK_SECRET && request.headers.get("x-telegram-bot-api-secret-token") === env.WEBHOOK_SECRET
     ) {
       let update: TelegramUpdate | null = null;
       try {

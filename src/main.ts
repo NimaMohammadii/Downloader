@@ -1,3 +1,4 @@
+import { instagramDmPanel } from "./zernio-instagram";
 import { formatCacheStatistics, type CacheStatistics } from "./cache-usage";
 import { adminLanguagePanel } from "./admin-languages";
 import { BOT_LANGUAGES, LANGUAGE_LABELS } from "./language-admin-store";
@@ -44,6 +45,7 @@ export { AdminStatsStore };
 
 type Env = AdminStatsEnv & InstagramApiSecrets & {
   BOT_TOKEN: string;
+  ZERNIO_API?: string;
   WEBHOOK_SECRET?: string;
   INSTAGRAM_SESSIONID?: string;
   INSTAGRAM_CSRFTOKEN?: string;
@@ -88,7 +90,6 @@ type TelegramApiResponse<T> = {
   description?: string;
 };
 
-const WEBHOOK_SECRET = "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1";
 
 const USER_SEARCH_PERIODS = { day: " · ۲۴ ساعت گذشته", week: " · ۷ روز گذشته" };
 const USER_SEARCH_PROMPTS = (["users", "used"] as const).flatMap(list =>
@@ -154,7 +155,7 @@ async function sendAdminDashboard(env: Env, chatId: number): Promise<void> {
   await telegramCall(env, "sendMessage", {
     chat_id: chatId,
     text: formatAdminDashboard(summary),
-    reply_markup: adminDashboardKeyboard(),
+    reply_markup: adminDashboardKeyboard(Boolean(env.ZERNIO_API?.trim())),
   });
 }
 
@@ -171,6 +172,12 @@ async function handleAdminCallback(env: Env, query: TelegramCallbackQuery): Prom
   await safeTelegramCall(env, "answerCallbackQuery", { callback_query_id: query.id });
 
   try {
+    const instagramDm = await instagramDmPanel(env, data, message.chat.id, query.from.id);
+    if (instagramDm) {
+      await telegramCall(env, "editMessageText", { chat_id: message.chat.id, message_id: message.message_id, ...instagramDm })
+        .catch(error => { if (!(error instanceof Error) || !/message is not modified/i.test(error.message)) throw error; });
+      return Response.json({ ok: true });
+    }
     const languagePanel = await adminLanguagePanel(env, query.from.id, data);
     if (languagePanel) {
       await telegramCall(env, "editMessageText", { chat_id: message.chat.id, message_id: message.message_id, ...languagePanel })
@@ -309,7 +316,7 @@ async function handleAdminCallback(env: Env, query: TelegramCallbackQuery): Prom
         chat_id: message.chat.id,
         message_id: message.message_id,
         text: formatAdminDashboard(summary),
-        reply_markup: adminDashboardKeyboard(),
+        reply_markup: adminDashboardKeyboard(Boolean(env.ZERNIO_API?.trim())),
       });
       return Response.json({ ok: true });
     }
@@ -354,7 +361,7 @@ async function handleAdminCallback(env: Env, query: TelegramCallbackQuery): Prom
         chat_id: message.chat.id,
         ...(userMatch[6] ? { reply_parameters: { message_id: message.message_id } } : { message_id: message.message_id }),
         text, entities: [...text.matchAll(/^Cache · \d+$/gm)].map(m=>({type:"bold",offset:m.index,length:m[0].length})),
-        reply_markup: detail ? adminUserDetailKeyboard(detail, Number(userMatch[2]), Boolean(userMatch[4]), userMatch[5] as AdminPeriod | undefined) : adminDashboardKeyboard(),
+        reply_markup: detail ? adminUserDetailKeyboard(detail, Number(userMatch[2]), Boolean(userMatch[4]), userMatch[5] as AdminPeriod | undefined) : adminDashboardKeyboard(Boolean(env.ZERNIO_API?.trim())),
         link_preview_options: { is_disabled: true },
       });
       return Response.json({ ok: true });
@@ -386,7 +393,7 @@ async function handleAdminCallback(env: Env, query: TelegramCallbackQuery): Prom
       chat_id: message.chat.id,
       message_id: message.message_id,
       text: "❌ آمار پنل ادمین فعلاً در دسترس نیست.",
-      reply_markup: adminDashboardKeyboard(),
+      reply_markup: adminDashboardKeyboard(Boolean(env.ZERNIO_API?.trim())),
     });
   }
 
@@ -449,7 +456,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/telegram/webhook") {
-      if (request.headers.get("x-telegram-bot-api-secret-token") !== (env.WEBHOOK_SECRET || WEBHOOK_SECRET)) {
+      if (!env.WEBHOOK_SECRET || request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
         return downloaderWorker.fetch(request, env);
       }
 

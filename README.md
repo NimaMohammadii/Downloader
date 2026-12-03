@@ -333,7 +333,7 @@ Webhook URL remains unchanged:
 
 Set a fresh random `WEBHOOK_SECRET` as a Cloudflare Worker secret (32–256 characters, using letters, digits, `_` or `-`). Then register **the same value** as Telegram's `setWebhook.secret_token`. The former verification value was committed publicly and must be rotated; it cannot authenticate a trusted Telegram sender.
 
-For compatibility, installations without `WEBHOOK_SECRET` still accept the former value until rotation. Once `WEBHOOK_SECRET` is set, every active handler rejects that old value. Merely deploying this code does **not** complete rotation. `/health` reports `webhookSecretConfigured`; it cannot verify Telegram's remote setting.
+The Worker requires the configured secret on Telegram webhook requests. The `/health` endpoint reports whether the Worker has the secret. Telegram must be configured separately with the matching value.
 
 With `BOT_TOKEN` and the same `WEBHOOK_SECRET` supplied privately in your local environment, run `npm run webhook:set` after deploying the Worker secret. The script registers the existing URL, keeps pending updates, times out after 20 seconds, and does not print credentials. Coordinate the two settings: deliveries using the old value will be rejected between changing the Worker secret and registering Telegram's new value. Do not store either credential in GitHub or command-line arguments.
 

@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { build } from 'esbuild';
+
+const bundle = await build({ entryPoints: ['src/zernio-instagram.ts'], bundle: true, write: false, format: 'esm',
+  platform: 'node', plugins: [{ name: 'admin-fixture', setup(b) {
+    b.onResolve({ filter: /^\.\/(admin|membership|restrictions)$/ }, args => ({ path: args.path, namespace: 'stub' }));
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isAdmin = (_env, id) => id === 41; export const instagramDmMembershipPrompt = async () => null; export const userRestriction = async () => ({ restricted: false }); export const restrictionNotice = () => ({});' }));
+  } }] });
+const { instagramDmPanel, instagramDmRequest, instagramDmStart, instagramDmStore, resolveInstagramDm } =
+  await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const origin = 'https://downloader.vexaagent.workers.dev';
+const webhook = origin + '/instagram/dm/webhook';
+const secret = 'fixture-api-key';
+const profileId = 'c'.repeat(24);
+const accountId = 'a'.repeat(24);
+const connection = { profileId, accountId, username: 'vexasee.ai' };
+const sign = (key, message) => createHmac('sha256', key).update(message).digest('hex');
+
+function fixture() {
+  const values = new Map(), db = new DatabaseSync(':memory:'), sent = [], queued = [], requests = [];
+  const originalFetch = globalThis.fetch;
+  let failReply = false;
+  const storage = {
+    async get(key) { return values.get(key); },
+    async put(key, value) { values.set(key, value); },
+    sql: { exec(query, ...params) {
+      if (/^SELECT/.test(query)) return { toArray: () => db.prepare(query).all(...params) };
+      if (params.length) db.prepare(query).run(...params); else db.exec(query);
+    } },
+    transactionSync(fn) {
+      db.exec('BEGIN');
+      try { const result = fn(); db.exec('COMMIT'); return result; }
+      catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
+  };
+  const env = { BOT_TOKEN: '123:fixture', ZERNIO_API: secret, WEBHOOK_SECRET: 'private-test',
+    ADMIN_STATS: { getByName() { return { fetch: (url, opts) => instagramDmStore(new Request(url, opts), storage) }; } },
+  };
+  globalThis.fetch = async (target, opts) => {
+    const url = new URL(target);
+    const path = url.pathname;
+    const body = opts?.body ? JSON.parse(opts.body) : undefined;
+    requests.push({ path, method: opts?.method, body });
+    if (path === '/api/v1/accounts') return Response.json({ accounts: [
+      { _id: accountId, platform: 'instagram', username: 'VEXASEE.AI', profileId: { _id: profileId } },
+      { _id: 'e'.repeat(24), platform: 'instagram', username: 'another', profileId },
+    ] });
+    if (path.endsWith('/health')) return Response.json({ status: 'healthy',
+      permissions: { optional: [{ scope: 'instagram_business_manage_messages', granted: true }] } });
+    if (path === '/api/v1/webhooks/settings' && opts?.method === 'POST') return Response.json({ success: true });
+    if (path === '/api/v1/webhooks/settings') return Response.json({ webhooks: [{ _id: 'b'.repeat(24), url: 'https://other.invalid/webhook' }] });
+    if (path.endsWith('/getMe')) return Response.json({ result: { username: 'FixtureBot' } });
+    if (path.endsWith('/attachments/0')) {
+      assert.equal(opts.redirect, 'manual');
+      assert.equal(url.searchParams.get('accountId'), accountId);
+      return Response.redirect('https://scontent.cdninstagram.com/example.mp4', 302);
+    }
+    if (url.hostname === 'scontent.cdninstagram.com') {
+      assert.equal(opts.method, 'HEAD');
+      assert.equal(opts.headers, undefined);
+      return new Response(null, { headers: { 'content-type': 'video/mp4', 'content-length': '1500' } });
+    }
+    if (path.endsWith('/messages')) {
+      if (failReply) { failReply = false; return Response.json({}, { status: 429 }); }
+      sent.push(body); return Response.json({ success: true });
+    }
+    if (path.endsWith('/sendMessage')) return Response.json({ ok: true });
+    throw new Error('Unexpected request ' + path);
+  };
+  const queue = async (...args) => queued.push(args);
+  const event = (messageId, from = 8192, account = accountId) => ({
+    event: 'message.received', account: { accountId: account },
+    message: { platform: 'instagram', direction: 'incoming', platformMessageId: messageId,
+      conversationId: 'conversation', sender: { id: String(from) },
+      attachments: [{ type: 'video', originalType: 'ig_reel', url: 'https://scontent.cdninstagram.com/expired.mp4' }],
+    },
+  });
+  const receive = (payload, valid = true) => {
+    const body = JSON.stringify(payload);
+    return instagramDmRequest(new Request(webhook, { method: 'POST', body,
+      headers: { 'x-zernio-signature': valid ? sign(sign(secret, webhook), body) : '0'.repeat(64) },
+    }), env, queue);
+  };
+  const pair = (token, chatId, from = chatId) =>
+    instagramDmStart(env, { chat: { id: chatId }, from: { id: from }, message_id: 17, text: '/start igdm_' + token }, queue);
+  return { env, requests, values, sent, queued, event, receive, pair, activate: () => values.set('connection', connection),
+    failReply: () => { failReply = true; }, close() { globalThis.fetch = originalFetch; db.close(); } };
+}
+
+test('admin reuses the requested Instagram account and adds a scoped webhook alongside existing endpoints', async () => {
+  const f = fixture();
+  try {
+    await instagramDmPanel(f.env, 'admin:igdm:connect', 42, 42);
+    assert.equal(f.requests.length, 0);
+    const panel = await instagramDmPanel(f.env, 'admin:igdm:connect', 41, 41);
+    assert.match(panel.text, /VEXASEE\.AI/);
+    const hook = f.requests.find(r => r.method === 'POST');
+    assert.equal(hook.path, '/api/v1/webhooks/settings');
+    assert.deepEqual(hook.body.accountIds, [accountId]);
+    assert.deepEqual(hook.body.profileIds, [profileId]);
+    assert.deepEqual(hook.body.events, ['message.received']);
+    assert.equal(hook.body.secret, sign(secret, webhook));
+    assert.equal(f.values.get('connection').accountId, accountId);
+  } finally { f.close(); }
+});
+
+test('only signed messages for the selected account are paired and a second Telegram chat cannot claim the link', async () => {
+  const f = fixture();
+  try {
+    f.activate();
+    assert.equal((await f.receive(f.event('one'), false)).status, 403);
+    await f.receive(f.event('one', 8192, 'b'.repeat(24)));
+    assert.equal(f.sent.length, 0);
+    f.failReply();
+    assert.equal((await f.receive(f.event('one'))).status, 503);
+    assert.equal((await f.receive(f.event('one'))).status, 200);
+    await f.receive(f.event('one'));
+    await f.receive(f.event('two'));
+    assert.equal(f.sent.length, 1);
+    const token = f.sent[0].message.match(/igdm_([a-f0-9]{32})/)[1];
+    await f.pair(token, 111, 222);
+    assert.equal(f.queued.length, 0);
+    await f.pair(token, 111);
+    await f.pair(token, 222);
+    await f.receive(f.event('three'));
+    assert.deepEqual(f.queued.map(([dm, chatId, reply]) => [dm.messageId, chatId, reply]),
+      [['one', 111, 17], ['two', 111, 17], ['three', 111, undefined]]);
+    assert.ok(!JSON.stringify([...f.values]).includes('expired.mp4'));
+    const media = await resolveInstagramDm(f.env, f.queued[0][0]);
+    assert.deepEqual(media, [{ kind: 'video', url: 'https://scontent.cdninstagram.com/example.mp4', width: 0, height: 0, size: 1500 }]);
+  } finally { f.close(); }
+});

@@ -157,6 +157,13 @@ export function membershipPrompt(channel = MEMBERSHIP_CHANNEL, instagramEnabled 
   };
 }
 
+export async function instagramDmMembershipPrompt(env: MembershipEnv, userId: number): Promise<Record<string, unknown> | null> {
+  if (isAdmin(env, userId)) return null;
+  let state = await membershipState(env, userId);
+  if (state.enabled && state.mode === "first_link" && !state.linkTriggered) state = await membershipState(env, userId, true);
+  return requiresMembership(state) && !await isChannelMember(env, userId) ? configuredMembershipPrompt(env) : null;
+}
+
 export async function notifyFirstDownload(env: MembershipEnv, userId: number): Promise<void> {
   if (!env.BOT_TOKEN || isAdmin(env, userId)) return;
   const state = await membershipState(env, userId);
@@ -168,7 +175,7 @@ export async function notifyFirstDownload(env: MembershipEnv, userId: number): P
 export async function enforceMembership(request: Request, env: MembershipEnv, ctx?: Pick<ExecutionContext, "waitUntil">, resume?: (update: any) => Promise<void>): Promise<Response | null> {
   if (!env.ADMIN_STATS || !env.BOT_TOKEN || request.method !== "POST"
       || new URL(request.url).pathname !== "/telegram/webhook"
-      || request.headers.get("x-telegram-bot-api-secret-token") !== (env.WEBHOOK_SECRET || "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1")) return null;
+      || !env.WEBHOOK_SECRET || request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) return null;
   let update: any;
   try { update = await request.clone().json(); } catch { return null; }
   const callback = update?.callback_query;

@@ -261,7 +261,7 @@ async function control(env: Env, method: string, body: Record<string, unknown>, 
 
 export async function handleBroadcastUpdate(request: Request, env: Env): Promise<Response | null> {
   if (!env.ADMIN_STATS || !env.BOT_TOKEN || request.method !== "POST" || new URL(request.url).pathname !== "/telegram/webhook"
-      || request.headers.get("x-telegram-bot-api-secret-token") !== (env.WEBHOOK_SECRET || "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1")) return null;
+      || !env.WEBHOOK_SECRET || request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) return null;
   let update:any;
   try { update = await request.clone().json(); } catch { return null; }
   const query = update?.callback_query, message = update?.message;

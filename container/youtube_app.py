@@ -2407,6 +2407,7 @@ class InstagramCapture:
         post = self.source["instagramPost"]
         source_kind = "s" if post.get("storyId") else "p"
         items = post["media"]
+        private_dm = post.get("privateDm") is True
         deadline = time.monotonic() + 25 * 60
         uploading = False
         path = None
@@ -2420,17 +2421,17 @@ class InstagramCapture:
                 method = "sendVideo" if video else "sendPhoto"
                 caption = f"Instagram • {index + 1}/{len(items)}" if len(items) > 1 else "Instagram"
                 data = {"chat_id": str(self.payload["chatId"]), "caption": caption}
-                if index == 0:
+                if index == 0 and self.payload["requestMessageId"] > 0:
                     data["reply_parameters"] = json.dumps({"message_id": self.payload["requestMessageId"], "allow_sending_without_reply": True})
                 source_index = post.get("subtitleIndex", index)
-                key = instagram_file_cache_key(self.payload, post['shortcode'], source_index, "video" if video else "photo", story=bool(post.get('storyId')))
-                if video and self.payload.get("subtitle"):
+                key = None if private_dm else instagram_file_cache_key(self.payload, post['shortcode'], source_index, "video" if video else "photo", story=bool(post.get('storyId')))
+                if video and self.payload.get("subtitle") and key:
                     key += f":sub-{self.payload['subtitle']}-v1"
                 markup = {"inline_keyboard": [[
                     {"text": "🎵 فقط صدا", "callback_data": f"iga|{source_kind}|{post['shortcode']}|{source_index}|{self.payload['userId']}"},
                     {"text": "🔎 پیداکردن آهنگ", "callback_data": f"igm|{source_kind}|{post['shortcode']}|{source_index}|{self.payload['userId']}"},
-                ]]} if video else None
-                if video:
+                ]]} if video and not private_dm else None
+                if video and not private_dm:
                     markup = self.subtitle_markup(markup, origin={"kind": source_kind, "id": post["shortcode"], "index": source_index})
                 if reuse_cached_file(self.payload, key, caption, reply_markup=markup, cache_index=source_index):
                     self.post_sent += 1
@@ -2448,8 +2449,10 @@ class InstagramCapture:
                     if not stream or duration <= 0:
                         raise UserVisibleError("❌ فایل ویدیوی سالم برای ارسال دریافت نشد.")
                     data.update(width=stream.get("width", item.get("width", 0)), height=stream.get("height", item.get("height", 0)),
-                                duration=duration, supports_streaming=True, reply_markup=json.dumps(markup))
-                if video and self.payload.get("subtitle"):
+                                duration=duration, supports_streaming=True)
+                    if markup:
+                        data["reply_markup"] = json.dumps(markup)
+                if video and self.payload.get("subtitle") and key:
                     from ai_subtitles import prepare_media
                     if index not in self.subtitle_paths:
                         self.subtitle_paths[index] = prepare_media(path, self.payload, self.safe_status, f"{source_kind}:{post['shortcode']}:{source_index}", deadline)

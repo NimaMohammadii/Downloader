@@ -161,7 +161,6 @@ export function instagramProfileErrorText(error: unknown): string {
     error instanceof InstagramThrottleError ? error.throttle : undefined);
 }
 
-const WEBHOOK_SECRET = "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1";
 const BASE_URL = "https://downloader.vexaagent.workers.dev";
 const WEB_APP_ID = "936619743392459";
 const IOS_APP_ID = "124024574287414";
@@ -1798,26 +1797,27 @@ export async function sendInstagramPostDirect(
   media: ResolvedMedia[],
   historyKey: string,
   publicCache = true,
+  privateDm = false,
 ): Promise<number> {
   const history = { key: historyKey };
   let delivered = 0;
   const files: CachedTelegramPost["files"] = [];
     for (let index = 0; index < media.length; index++) {
       const item = media[index];
-      const proxyUrl = await createMediaProxyUrl(env.BOT_TOKEN, item.url);
+      const proxyUrl = privateDm ? item.url : await createMediaProxyUrl(env.BOT_TOKEN, item.url);
       const caption = media.length > 1 ? `Instagram • ${index + 1}/${media.length}` : "Instagram";
 
       let usageSent: unknown;
       let usageCached = false;
       let usageBytes: number | undefined;
       if (item.kind === "photo") {
-        const key = target.kind === "post" ? instagramFileCacheKey(target.shortcode,index,"photo",publicCache) : undefined;
+        const key = target.kind === "post" && !privateDm ? instagramFileCacheKey(target.shortcode,index,"photo",publicCache) : undefined;
         const cached = key ? await telegramFileCache(env,"get",key) : null;
         const payload = {
           chat_id: message.chat.id,
           photo: cached?.method === "sendPhoto" ? cached.fileId : proxyUrl,
           caption,
-          reply_parameters: index === 0 ? { message_id: message.message_id, allow_sending_without_reply: true } : undefined,
+          reply_parameters: index === 0 && message.message_id > 0 ? { message_id: message.message_id, allow_sending_without_reply: true } : undefined,
         };
         usageCached = cached?.method === "sendPhoto";
         usageBytes = cached?.fileSize;
@@ -1838,7 +1838,7 @@ export async function sendInstagramPostDirect(
           await telegramFileCache(env,"put",key,file); files.push({...file,index});
         }
       } else {
-        const cacheKey = target.kind === "post" ? instagramFileCacheKey(target.shortcode,index,"video",publicCache) : undefined;
+        const cacheKey = target.kind === "post" && !privateDm ? instagramFileCacheKey(target.shortcode,index,"video",publicCache) : undefined;
         // An old owner-bound ID is reused only after the existing source resolver succeeded.
         const cached = cacheKey ? await telegramFileCache(env,"get",cacheKey) || await telegramFileCache(env,"get",`ig:${message.from?.id || message.chat.id}:${target.shortcode}:${index}:video`) : null;
         const payload = {
@@ -1848,10 +1848,10 @@ export async function sendInstagramPostDirect(
           width: item.width || undefined,
           height: item.height || undefined,
           supports_streaming: true,
-          reply_markup: target.kind === "post" && message.from?.id ? { inline_keyboard: [[{
+          reply_markup: target.kind === "post" && !privateDm && message.from?.id ? { inline_keyboard: [[{
             text: "🎵 فقط صدا", callback_data: `iga|p|${target.shortcode}|${index}|${message.from.id}`,
           }, { text: "🔎 پیداکردن آهنگ", callback_data: `igm|p|${target.shortcode}|${index}|${message.from.id}` }], await instagramSubtitleEntry(env, message.from.id, message.chat.id, "p", target.shortcode, index)].filter(row => row.length) } : undefined,
-          reply_parameters: index === 0 ? { message_id: message.message_id, allow_sending_without_reply: true } : undefined,
+          reply_parameters: index === 0 && message.message_id > 0 ? { message_id: message.message_id, allow_sending_without_reply: true } : undefined,
         };
         usageCached = Boolean(cached?.method === "sendVideo");
         let sent: TelegramMessage;
@@ -1873,7 +1873,7 @@ export async function sendInstagramPostDirect(
       if (env.ADMIN_STATS) await recordSuccessfulDelivery(env as AdminStatsEnv, `${history.key}:${index}`);
     }
 
-  if (publicCache && target.kind === "post" && files.length === media.length) await telegramPostCache(env,"put",instagramPostCacheKey(target.shortcode),{kind:"post",files});
+  if (!privateDm && publicCache && target.kind === "post" && files.length === media.length) await telegramPostCache(env,"put",instagramPostCacheKey(target.shortcode),{kind:"post",files});
 
   return delivered;
 }
@@ -1899,7 +1899,7 @@ export function instagramPostFriendlyError(error: unknown): string {
 }
 
 async function handleTelegramWebhook(request: Request, env: Env): Promise<Response> {
-  if (request.headers.get("x-telegram-bot-api-secret-token") !== (env.WEBHOOK_SECRET || WEBHOOK_SECRET)) {
+  if (!env.WEBHOOK_SECRET || request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
     return new Response("Forbidden", { status: 403 });
   }
 

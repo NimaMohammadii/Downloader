@@ -5288,5 +5288,101 @@
     "fa": "پیام وضعیت ربات رو ببین",
     "en": "See the bot’s status message",
     "ru": "Смотри сообщение бота"
+  },
+  {
+    "fa": "دانلود از دایرکت اینستاگرام",
+    "en": "Download from Instagram Direct",
+    "ru": "Скачивание из Instagram Direct"
+  },
+  {
+    "fa": "اتصال اینستاگرام را در چت خصوصی ربات باز کن.",
+    "en": "Open the Instagram connection in your private chat with the bot.",
+    "ru": "Откройте подключение Instagram в личном чате с ботом."
+  },
+  {
+    "fa": "کلید API زرنیو برای دانلود از دایرکت تنظیم نشده است.",
+    "en": "The Zernio API key for Direct downloads is missing.",
+    "ru": "API-ключ Zernio для скачивания из Direct не настроен."
+  },
+  {
+    "fa": "برای اتصال اینستاگرام، کلید خصوصی وب‌هوک تلگرام باید فعال باشد.",
+    "en": "Set the private Telegram webhook secret before connecting Instagram.",
+    "ru": "Настройте приватный ключ вебхука Telegram перед подключением Instagram."
+  },
+  {
+    "fa": "دانلود از دایرکت برای @{0} فعال است.",
+    "en": "Direct downloads are enabled for @{0}.",
+    "ru": "Скачивание из Direct включено для @{0}.",
+    "preserve": [
+      0
+    ]
+  },
+  {
+    "fa": "بررسی اتصال اینستاگرام",
+    "en": "Check Instagram connection",
+    "ru": "Проверить подключение Instagram"
+  },
+  {
+    "fa": "چند اتصال برای @vexasee.ai پیدا شد. حساب موردنظر باید در زرنیو مشخص شود.",
+    "en": "Several connections for @vexasee.ai were found. Select the intended account in Zernio.",
+    "ru": "Найдено несколько подключений @vexasee.ai. Укажите нужный аккаунт в Zernio."
+  },
+  {
+    "fa": "اتصال قبلی @vexasee.ai پیدا شد.",
+    "en": "Found the existing @vexasee.ai connection.",
+    "ru": "Найдено существующее подключение @vexasee.ai."
+  },
+  {
+    "fa": "فعال‌کردن دانلود با اتصال موجود",
+    "en": "Enable downloads with existing connection",
+    "ru": "Включить скачивание с текущим подключением"
+  },
+  {
+    "fa": "دانلود از دایرکت برای @{0} فعال شد.",
+    "en": "Direct downloads were enabled for @{0}.",
+    "ru": "Скачивание из Direct включено для @{0}.",
+    "preserve": [
+      0
+    ]
+  },
+  {
+    "fa": "اتصال @vexasee.ai پیدا شد. وضعیت و مجوز پیام‌ها را در همان اتصال زرنیو بررسی کن.",
+    "en": "Found @vexasee.ai. Check its connection and messaging permissions in Zernio.",
+    "ru": "Найден @vexasee.ai. Проверьте подключение и разрешения на сообщения в Zernio."
+  },
+  {
+    "fa": "باز کردن حساب‌های زرنیو",
+    "en": "Open Zernio accounts",
+    "ru": "Открыть аккаунты Zernio"
+  },
+  {
+    "fa": "@vexasee.ai در حساب‌های قابل‌دسترسی این کلید زرنیو پیدا نشد.",
+    "en": "This Zernio key cannot see @vexasee.ai.",
+    "ru": "Этот ключ Zernio не видит @vexasee.ai."
+  },
+  {
+    "fa": "اینستاگرام و تلگرام وصل‌اند. پست را دوباره در دایرکت بفرست.",
+    "en": "Instagram and Telegram are linked. Send the post in Direct again.",
+    "ru": "Instagram и Telegram связаны. Отправьте пост в Direct ещё раз."
+  },
+  {
+    "fa": "این لینک معتبر نیست یا منقضی شده. پست را دوباره در دایرکت بفرست.",
+    "en": "This link is invalid or expired. Send the post in Direct again.",
+    "ru": "Ссылка недействительна или устарела. Отправьте пост в Direct ещё раз."
+  },
+  {
+    "fa": "⬇️ دارم فایل دایرکت اینستاگرام را آماده می‌کنم…",
+    "en": "⬇️ Preparing your Instagram Direct file…",
+    "ru": "⬇️ Готовлю файл из Instagram Direct…"
+  },
+  {
+    "fa": "دریافت یا ارسال فایل دایرکت کامل نشد.",
+    "en": "The Direct file could not be fetched or delivered.",
+    "ru": "Не удалось получить или отправить файл из Direct."
+  },
+  {
+    "fa": "❌ دریافت یا ارسال فایل دایرکت کامل نشد. اگر فایل به تلگرام نرسیده، پست را دوباره در دایرکت بفرست.",
+    "en": "❌ The Direct file could not be fetched or delivered. If it did not arrive in Telegram, send the post in Direct again.",
+    "ru": "❌ Не удалось получить или отправить файл из Direct. Если он не появился в Telegram, отправьте пост в Direct ещё раз."
   }
 ]

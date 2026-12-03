@@ -1,3 +1,4 @@
+import { instagramDmDeliveryGate, instagramDmStart, resolveInstagramDm, type InstagramDm } from "./zernio-instagram";
 import { cacheSource } from "./cache-usage";
 import { telegramPostCache, instagramFileCacheKey, instagramPostCacheKey, type TelegramCacheValue } from "./telegram-file-cache";
 import { youtubeCatalogCache } from "./youtube-catalog";
@@ -56,7 +57,7 @@ type RecognitionInput = { fileId: string; fileSize?: number };
 type PlaylistInput = { url: string; start: number; end: number };
 type SocialInput = { platform: "x" | "pinterest" | "tiktok" | "soundcloud" | "aparat"; url: string; audioOnly?: boolean; itemIndex?: number };
 type MediaSource = InstagramVideoSource & { reddit?: RedditInput; bandcamp?: BandcampInput; recognition?: RecognitionInput; playlist?: PlaylistInput; social?: SocialInput;
-  instagramPost?: Pick<InstagramPostUpload, "shortcode" | "storyId" | "media"> & { subtitleIndex?: number } };
+  instagramPost?: Pick<InstagramPostUpload, "shortcode" | "storyId" | "media"> & { subtitleIndex?: number; privateDm?: boolean } };
 const RECOGNITION_FILE_LIMIT = 20_000_000;
 
 type YoutubeDownloadJob = {
@@ -78,6 +79,7 @@ type YoutubeDownloadJob = {
   instagram?: InstagramVideoTarget;
   instagramPost?: InstagramPostUpload;
   instagramPostRequest?: { shortcode: string };
+  instagramDm?: InstagramDm;
   publicInstagramCache?: boolean; // Set only after the anonymous/public provider succeeds.
   sharedCacheVersion?: 1; // New fast-cache steps must never replay already-running legacy jobs.
   apifyAccount?: ApifyAccount; // In-flight jobs from before per-purpose settings.
@@ -93,6 +95,7 @@ type YoutubeDownloadJob = {
 
 type Env = AdminStatsEnv & InstagramApiSecrets & {
   BOT_TOKEN: string;
+  ZERNIO_API?: string;
   WEBHOOK_SECRET?: string;
   API_ID?: string;
   API_HASH?: string;
@@ -197,7 +200,6 @@ type ParsedQualityCallback = {
   audioMode?: YoutubeAudioMode;
 };
 
-export const WEBHOOK_SECRET = "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1";
 
 const POOL_INSTANCES = 20;
 const JOBS_PER_CONTAINER = 5;
@@ -588,6 +590,7 @@ async function containerResult<T>(env: Env, job: YoutubeDownloadJob, request: Re
 }
 
 function jobHistory(job: YoutubeDownloadJob): Omit<DownloadRecord, "status"> {
+  if (job.instagramDm) return { key: job.id, userId: job.userId, source: "Instagram post", request: job.url || "Instagram Direct" };
   if (job.instagramPostRequest) return { key: `ig:${job.chatId}:${job.requestMessageId}:${job.userId}`,
     userId: job.userId, source: "Instagram post", request: job.url };
   if (job.instagramProfile?.target) return { key: `ig:${job.chatId}:${job.requestMessageId}:${job.userId}`,
@@ -641,9 +644,10 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
   private async runLocalized(event: WorkflowEvent<YoutubeDownloadJob>, step: WorkflowStep) {
     const { downloadWidget, ...payload } = event.payload;
     const job: YoutubeDownloadJob = { ...payload, language: isLanguage(payload.language) ? payload.language : currentLanguage() };
-    const inspect = !job.instagramProfile && !job.instagram && !job.instagramPost &&
+    const inspect = !job.instagramDm && !job.instagramProfile && !job.instagram && !job.instagramPost &&
       !job.instagramPostRequest && !job.reddit && !job.bandcamp && !job.recognition && !job.playlist && !job.social && !job.quality && !job.audioMode && job.source !== "pornhub";
     await step.do("track download request", () => trackJob(this.env, job, inspect ? "pending" : "processing"));
+    if (job.instagramDm) return this.runInstagramDm(job, step);
     if (job.instagramProfile) return this.runInstagramProfile(job, step);
     if (job.instagramPostRequest) return this.runInstagramPostRequest(job, step);
     if (job.reddit || job.bandcamp || job.instagram || job.instagramPost || job.recognition || job.playlist || job.social) {
@@ -1242,6 +1246,66 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
     }
   }
 
+  private async runInstagramDm(job: YoutubeDownloadJob, step: WorkflowStep): Promise<void> {
+    const dm = job.instagramDm!;
+    const allowed = await step.do("check Instagram Direct download access", { retries: { limit: 0, delay: "1 second" } }, async () => {
+      const prompt = await instagramDmDeliveryGate(this.env, job.userId);
+      if (!prompt) return true;
+      await safeTelegramCall(this.env.BOT_TOKEN, "sendMessage", { chat_id: job.chatId, ...prompt }, job.language);
+      return false;
+    });
+    if (!allowed) {
+      await step.do("record Instagram Direct access denial", () => trackJob(this.env, job, "failed"));
+      return;
+    }
+    const shortcode = dm.permalink ? new URL(dm.permalink).pathname.split("/")[2] : job.id.split("-")[2].slice(0, 20);
+    const status = await step.do("show Instagram Direct status", { retries: { limit: 0, delay: "1 second" } }, () =>
+      telegramCall<TelegramMessage>(this.env.BOT_TOKEN, "sendMessage", { chat_id: job.chatId,
+        text: "⬇️ دارم فایل دایرکت اینستاگرام را آماده می‌کنم…" }, job.language));
+    try {
+      const media = await step.do("resolve Instagram Direct attachments", { retries: { limit: 0, delay: "1 second" }, timeout: "8 minutes" }, async () => {
+        const attached = await resolveInstagramDm(this.env, dm).catch(() => []);
+        if (attached.length && (!dm.permalink || attached.length > 1 || attached[0].kind === "video")) return attached;
+        if (dm.permalink) {
+          const instagramApi = (await instagramApiSettings(this.env)).posts;
+          try { return await resolveInstagramPostForWorkflow(dm.permalink, shortcode, this.instagramEnvironment({ ...job, instagramApi })); }
+          catch (error) { if (!attached.length) throw error; }
+        }
+        if (!attached.length) throw new Error("IG_DM_NO_MEDIA");
+        return attached;
+      });
+      const direct = media.length === 1 && media[0].size !== null &&
+        media[0].size <= (media[0].kind === "photo" ? 4_800_000 : 19_000_000);
+      if (direct) {
+        const sent = await step.do("send Instagram Direct file", { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" }, async () => {
+          try {
+            return await sendInstagramPostDirect(this.env, { kind: "post", url: job.url, shortcode },
+              { chat: { id: job.chatId }, message_id: job.requestMessageId, from: { id: job.userId } }, media, job.id, false, true);
+          } catch (error) {
+            if (error instanceof Error && /failed to get HTTP URL content|wrong type of the web page content|file is too big|wrong file identifier/i.test(error.message)) return 0;
+            throw error;
+          }
+        });
+        if (sent) {
+          await step.do("record Instagram Direct delivery", async () => {
+            await trackJob(this.env, job, "success", { delivered: sent });
+            await safeTelegramCall(this.env.BOT_TOKEN, "deleteMessage", { chat_id: job.chatId, message_id: status.message_id }, job.language);
+          });
+          return;
+        }
+      }
+      await this.runInstagram({ ...job, instagramPost: { shortcode, url: job.url, chatId: job.chatId, userId: job.userId,
+        requestMessageId: job.requestMessageId, statusMessageId: status.message_id, media } }, step);
+    } catch (error) {
+      if (error instanceof Error && error.message === "Aborting engine: Grace period complete") throw error;
+      await step.do("record Instagram Direct failure", { retries: { limit: 0, delay: "1 second" } }, async () => {
+        await trackJob(this.env, job, "failed", { detail: "دریافت یا ارسال فایل دایرکت کامل نشد." });
+        await safeTelegramCall(this.env.BOT_TOKEN, "editMessageText", { chat_id: job.chatId, message_id: status.message_id,
+          text: "❌ دریافت یا ارسال فایل دایرکت کامل نشد. اگر فایل به تلگرام نرسیده، پست را دوباره در دایرکت بفرست." }, job.language);
+      });
+    }
+  }
+
   private async runInstagram(job: YoutubeDownloadJob, step: WorkflowStep): Promise<ContainerResult> {
     let statusId: number | undefined;
     let started = false;
@@ -1275,7 +1339,7 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
       const resolution = await step.do("resolve instagram live or replay", { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" }, async () => {
         try {
           const source: MediaSource = job.instagramPost ? { mode: "replay", title: "Instagram",
-            instagramPost: { shortcode: job.instagramPost.shortcode, ...(job.instagramPost.storyId ? { storyId: job.instagramPost.storyId } : {}), media: job.instagramPost.media, ...(job.subtitlePostIndex !== undefined ? { subtitleIndex: job.subtitlePostIndex } : {}) } }
+            instagramPost: { shortcode: job.instagramPost.shortcode, ...(job.instagramDm ? { privateDm: true } : {}), ...(job.instagramPost.storyId ? { storyId: job.instagramPost.storyId } : {}), media: job.instagramPost.media, ...(job.subtitlePostIndex !== undefined ? { subtitleIndex: job.subtitlePostIndex } : {}) } }
             : job.reddit ? { mode: "replay", title: "Reddit", reddit: job.reddit }
             : job.bandcamp ? { mode: "replay", title: "Bandcamp", audioOnly: true, bandcamp: job.bandcamp }
             : job.social ? { mode: "replay", title: socialName(job.social.platform), social: job.social } : job.playlist ? { mode: "replay", title: "YouTube Playlist", audioOnly: true, playlist: job.playlist } : job.recognition
@@ -2025,6 +2089,18 @@ async function handleQualityCallback(
   return Response.json({ ok: true });
 }
 
+export async function queueInstagramDm(env: Pick<Env, "BOT_TOKEN" | "YOUTUBE_DOWNLOAD_WORKFLOW"> & Partial<Pick<Env, "ADMIN_STATS">>, dm: InstagramDm, chatId: number, replyTo = 0): Promise<void> {
+  const digest = await instagramSignature(env.BOT_TOKEN, JSON.stringify([dm.accountId, dm.conversationId, dm.messageId]));
+  // The number encodes the inbox identity and cannot collide with Telegram's message IDs.
+  const id = `igdl-${chatId}-${BigInt("0x" + digest.slice(0, 32))}-${chatId}`;
+  try {
+    await env.YOUTUBE_DOWNLOAD_WORKFLOW.create({ id, params: { id, chatId, userId: chatId, requestMessageId: replyTo,
+      url: dm.permalink || "", instagramDm: dm, language: await userLanguage(env, chatId) } });
+  } catch (error) {
+    if (!/already|exists|duplicate|conflict/i.test(error instanceof Error ? error.message : String(error))) throw error;
+  }
+}
+
 async function createInstagramWorkflow(env: Env, update: TelegramUpdate, target?: InstagramVideoTarget, recognition?: RecognitionInput, playlist?: PlaylistInput, social?: SocialInput, bandcamp?: BandcampInput, reddit?: RedditInput): Promise<Response> {
   const message = update.message!;
   const user = trackedUser(message);
@@ -2300,7 +2376,7 @@ export default {
     if (
       request.method === "POST" &&
       requestUrl.pathname === "/telegram/webhook" &&
-      request.headers.get("x-telegram-bot-api-secret-token") === (env.WEBHOOK_SECRET || WEBHOOK_SECRET)
+      env.WEBHOOK_SECRET && request.headers.get("x-telegram-bot-api-secret-token") === env.WEBHOOK_SECRET
     ) {
       let update: TelegramUpdate | null = null;
       try {
@@ -2339,6 +2415,8 @@ export default {
 
       const message = update?.message;
       if (update && message) {
+        const dmStart = await instagramDmStart(env, message, (dm, chatId, replyTo) => queueInstagramDm(env, dm, chatId, replyTo));
+        if (dmStart) return dmStart;
         const searchResponse = await handleAdminUserSearchReply(env, message);
         if (searchResponse) return searchResponse;
         const text = (message.text || message.caption || "").trim();

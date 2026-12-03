@@ -43,7 +43,6 @@ type MediaCandidate = {
 
 type CookieJar = Map<string, string>;
 
-const WEBHOOK_SECRET = "dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1";
 const BASE_URL = "https://downloader.vexaagent.workers.dev";
 const WEB_APP_ID = "936619743392459";
 const STORY_QUERY_HASH = "303a4ae99711322310f25250d988f3b7";
@@ -673,7 +672,7 @@ async function handleStoryWebhook(
   target: StoryTarget,
   update: TelegramUpdate,
 ): Promise<Response> {
-  if (request.headers.get("x-telegram-bot-api-secret-token") !== (env.WEBHOOK_SECRET || WEBHOOK_SECRET)) {
+  if (!env.WEBHOOK_SECRET || request.headers.get("x-telegram-bot-api-secret-token") !== env.WEBHOOK_SECRET) {
     return new Response("Forbidden", { status: 403 });
   }
 

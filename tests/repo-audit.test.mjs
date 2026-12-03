@@ -13,7 +13,7 @@ const result=await build({ external: ['node:async_hooks'],entryPoints:['src/app-
   }}]});
 const {default:worker,YoutubeDownloadWorkflow}=await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 const secret='fictional-private-webhook-secret-32';
-const legacy='dlr_7Tz91mQX4pK8vN2sR6cH5bJ3wF9yUaE1';
+const legacy='fixture-telegram-webhook-value';
 
 test('health identifies the deployed download fix without starting a container',async()=>{
   const response=await worker.fetch(new Request('https://worker/health'),{BOT_TOKEN:'fictional'},{});
@@ -34,6 +34,7 @@ test('configured webhook secret rejects the former public value on every active 
     'https://instagram.com/reel/B/','https://instagram.com/stories/example/123/','/live example']) {
     assert.equal((await worker.fetch(request(text,legacy),env,{})).status,403,text);
     assert.equal((await worker.fetch(request(text,'wrong'),env,{})).status,403,text);
+    assert.equal((await worker.fetch(request(text,legacy),{...env,WEBHOOK_SECRET:undefined},{})).status,403,text);
   }
   assert.deepEqual(calls,[]);
 });
