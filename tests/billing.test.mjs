@@ -143,7 +143,9 @@ test('external receipt checkout requires the account login and only the owner ca
     return response.headers.get('set-cookie').split(';')[0];
   };
   try {
-    assert.doesNotMatch(await (await visit()).text(), /1111222233334444/);
+    const signInPage = await visit();
+    assert.equal(signInPage.headers.get('referrer-policy'), 'same-origin');
+    assert.doesNotMatch(await signInPage.text(), /1111222233334444/);
     const cookie = await signIn(42);
     assert.match(await (await visit(undefined, cookie)).text(), /1111222233334444/);
     const form = new FormData();

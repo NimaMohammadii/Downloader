@@ -112,7 +112,7 @@ if(quote){
  document.getElementById("more").addEventListener("click",()=>{hours.value=String(Math.min(Number(hours.max),Number(hours.value)+1));update()});
  update();
 }</script></body></html>`, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin", "x-content-type-options": "nosniff",
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` } });
 }
 
