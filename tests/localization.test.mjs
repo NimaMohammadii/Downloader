@@ -244,7 +244,7 @@ test('/start asks for a language first, then replaces that same picker with the 
  const previous=globalThis.fetch;
  try{
   for(const language of ['fa','en','ru']){
-   const f=fixture(),tg=telegramSimulator();globalThis.fetch=tg.fetch;
+   const f=fixture(),tg=telegramSimulator();f.env.BILLING_ENABLED='1';globalThis.fetch=tg.fetch;
    const request=f.request({update_id:1,message:{message_id:100,chat:{id:42},from:{id:42},text:'/start@MyBot referral'}});
    await api.worker.fetch(request,f.env,{});
    const picker=tg.messages.get(900);
@@ -265,6 +265,12 @@ test('/start asks for a language first, then replaces that same picker with the 
    if(language==='ru')assert.match(welcome.text,/Пришли ссылку/);
    assert.ok(welcome.entities.some(entity=>entity.type==='bold'));
    assert.ok(welcome.entities.some(entity=>entity.type==='custom_emoji'));
+   assert.ok(!welcome.text.includes('💜'));
+   const formatted = type => welcome.entities.filter(entity => entity.type === type)
+     .map(entity => welcome.text.slice(entity.offset, entity.offset + entity.length));
+   assert.ok(formatted('bold').includes({fa:'اشتراک و سهمیه',en:'Plan and allowance',ru:'Подписка и лимиты'}[language]));
+   assert.deepEqual(formatted('bot_command'), ['/account', '/buy']);
+   assert.ok(welcome.entities.some(entity => entity.custom_emoji_id === '5217822164362739968'));
    assert.deepEqual(tg.messages.get(40),{text:'https://example.org/download',document:{file_id:'download'}});
   }
  }finally{globalThis.fetch=previous;}

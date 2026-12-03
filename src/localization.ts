@@ -167,10 +167,15 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
     return context.run({ language, userId }, async () => {
       const welcome = startMessage();
       if (env.BILLING_ENABLED === "1") {
-        welcome.text += "\n\n" + { fa: "هر روز ۳۰۰ مگ دانلود رایگان داری 💜",
-          en: "You get 300 MB of free downloads every day 💜",
-          ru: "Каждый день у тебя есть 300 МБ для бесплатных загрузок 💜",
+        const [title, quota, account, buy] = {
+          fa: ["اشتراک و سهمیه", "هر روز ۳۰۰ مگ دانلود رایگان داری.", "حجم و زمان زیرنویس باقی‌مونده‌ات رو ببین", "اشتراک نامحدود بگیر"],
+          en: ["Plan and allowance", "You get 300 MB of free downloads every day.", "See your remaining data and subtitle time", "Get the Unlimited plan"],
+          ru: ["Подписка и лимиты", "Каждый день у тебя есть 300 МБ для бесплатных загрузок.", "Узнай, сколько трафика и времени субтитров осталось", "Подключи безлимит"],
         }[language];
+        welcome.text += `\n\n👑 ${title}\n${quota}\n/account · ${account}\n/buy · ${buy}`;
+        for (const [label, type] of [[title, "bold"], ["/account", "bot_command"], ["/buy", "bot_command"]]) {
+          welcome.entities.push({ type, offset: welcome.text.lastIndexOf(label), length: label.length });
+        }
       }
       const payload = localizePayload({ chat_id: message.chat.id,
         ...(query ? { message_id: message.message_id } : {}),

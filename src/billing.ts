@@ -10,20 +10,23 @@ type Update = { message?: { from?: { id: number }; chat: { id: number; type?: st
   pre_checkout_query?: Payment & { id: string; from: { id: number } };
   callback_query?: { id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number } } };
 };
-type BillingReply = { ok: boolean; id?: string; unlimited?: boolean; changed?: boolean; stars?: number; seconds?: number };
+type BillingReply = { ok: boolean; id?: string; unlimited?: boolean; changed?: boolean; stars?: number; seconds?: number; exhausted?: boolean };
 type Action = { op: string; [key: string]: unknown };
 const messages = {
   fa: {
     pro: "اشتراک نامحدود", subtitle: "زمان زیرنویسی که برات مونده", left: "حجم رایگان باقی‌مونده",
+    account: "حساب من", back: "‹ برگشت", unlimited: "حجم دانلودت نامحدوده", mb: "مگ",
     buy: "اشتراک نامحدود بگیر", extra: "زمان زیرنویس اضافه کن", pay: "پرداخت",
     support: "کمک برای پرداخت", paid: "✅ پرداختت انجام شد و خریدت رو ثبت کردم.",
     stale: "این پرداخت دیگه معتبر نیست. یه پرداخت تازه شروع کن.",
     down: "یه مشکلی پیش اومد. چند لحظه دیگه دوباره امتحان کن.",
     quota: "روزی ۳۰۰ مگ دانلود رایگان داری. این فایل توی حجم باقی‌مونده جا نمی‌شه. می‌تونی فایل کم‌حجم‌تر بگیری یا اشتراک نامحدود فعال کنی.",
+    exhausted: "حجم رایگان امروزت تموم شد. اگه می‌خوای همین حالا به دانلود ادامه بدی، می‌تونی اشتراک نامحدود بگیری.",
+    privateBuy: "برای خرید، توی چت خصوصی ربات /buy رو بفرست.",
     adult: "برای دانلود از Pornhub می‌تونی اشتراک نامحدود بگیری.",
     needPlan: "اگه می‌خوای روی ویدیو زیرنویس بذاری، اول اشتراک رو فعال کن.",
     noTime: "زمان زیرنویست برای این ویدیو کمه. از دکمهٔ پایین می‌تونی زمان اضافه بگیری.",
-    planDesc: "تا ۳۰ روز بدون سقف حجمی روزانه دانلود کن. یک ساعت زیرنویس هوش مصنوعی هم همراه اشتراکته.",
+    planDesc: "تا ۳۰ روز بدون سقف حجمی روزانه دانلود کن. دانلود از Pornhub و یک ساعت زیرنویس هوش مصنوعی هم همراه اشتراکته.",
     extraDesc: "با + و − تعداد ساعت‌ها رو انتخاب کن. این زمان با اشتراک فعال قابل استفاده‌ست.",
     hours: "ساعت زیرنویس", forwarded: "پیامت رو برای پشتیبانی فرستادم.",
     help: "اگه پرداختت مشکلی داشت، /paysupport رو با توضیحت توی یه پیام بفرست.",
@@ -34,15 +37,18 @@ const messages = {
   },
   en: {
     pro: "Unlimited plan", subtitle: "Subtitle time you’ve got left", left: "Free data left",
+    account: "My account", back: "‹ Back", unlimited: "Your downloads are unlimited", mb: "MB",
     buy: "Get unlimited", extra: "Add subtitle time", pay: "Pay",
     support: "Payment help", paid: "✅ Payment went through. I’ve recorded your purchase.",
     stale: "This payment link has expired. Start a fresh payment.",
     down: "Something went wrong. Give it another try in a moment.",
     quota: "You get 300 MB free every day. This file won’t fit in what’s left. Pick a smaller file or get Unlimited.",
+    exhausted: "You’ve used up today’s free data. Get Unlimited if you’d like to keep downloading right now.",
+    privateBuy: "To subscribe, send /buy in a private chat with the bot.",
     adult: "You can download from Pornhub with the Unlimited plan.",
     needPlan: "Get a subscription first to add AI subtitles to your videos.",
     noTime: "You’re a little short on subtitle time for this video. Tap below to add more.",
-    planDesc: "Download for 30 days with no daily data limit. One hour of AI subtitles is included.",
+    planDesc: "Download for 30 days with no daily data limit. Pornhub downloads and one hour of AI subtitles are included.",
     extraDesc: "Use + and − to pick how many hours you want. You can use them with an active subscription.",
     hours: "subtitle hours", forwarded: "I sent your message to support.",
     help: "Need a hand with a payment? Send /paysupport and tell us what happened in the same message.",
@@ -53,15 +59,18 @@ const messages = {
   },
   ru: {
     pro: "Безлимит", subtitle: "Осталось времени для субтитров", left: "Осталось бесплатного трафика",
+    account: "Мой аккаунт", back: "‹ Назад", unlimited: "Скачивай без лимита", mb: "МБ",
     buy: "Подключить безлимит", extra: "Добавить время для субтитров", pay: "Оплатить",
     support: "Помощь с оплатой", paid: "✅ Оплата прошла. Покупка записана.",
     stale: "Срок оплаты истёк. Попробуй начать оплату заново.",
     down: "Что-то пошло не так. Попробуй ещё раз чуть позже.",
     quota: "Каждый день у тебя есть 300 МБ бесплатно. Этот файл не помещается в остаток. Выбери файл поменьше или подключи безлимит.",
+    exhausted: "Бесплатный трафик на сегодня закончился. Чтобы продолжить скачивать прямо сейчас, можешь подключить безлимит.",
+    privateBuy: "Чтобы подключить подписку, отправь /buy в личном чате с ботом.",
     adult: "С безлимитом можно скачивать видео с Pornhub.",
     needPlan: "Чтобы добавить ИИ-субтитры к видео, сначала подключи подписку.",
     noTime: "Для этого видео не хватает времени субтитров. Нажми кнопку ниже, чтобы добавить время.",
-    planDesc: "Скачивай 30 дней без суточного лимита трафика. Один час ИИ-субтитров уже включён.",
+    planDesc: "Скачивай 30 дней без суточного лимита. Загрузки с Pornhub и один час ИИ-субтитров уже включены.",
     extraDesc: "Выбери количество часов кнопками + и −. Использовать их можно с активной подпиской.",
     hours: "ч субтитров", forwarded: "Я передал твоё сообщение в поддержку.",
     help: "Нужна помощь с оплатой? Отправь /paysupport и расскажи, что случилось, в одном сообщении.",
@@ -97,9 +106,16 @@ async function telegram<T>(env: BillingEnv, method: string, payload: object): Pr
   return result.result;
 }
 
-function timeLeft(seconds: number): string {
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map(unit => String(unit).padStart(2, "0")).join(":");
+function subtitleTime(seconds: number, language: Language): string {
+  const units = { hour: Math.floor(seconds / 3600), minute: Math.floor(seconds / 60) % 60, second: seconds % 60 } as const;
+  const parts = (Object.keys(units) as (keyof typeof units)[]).filter(unit => units[unit] || (unit === "second" && !seconds));
+  return new Intl.ListFormat(language).format(parts.map(unit =>
+    new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "long" }).format(units[unit])));
+}
+
+function dataSize(bytes: number, language: Language): string {
+  const amount = new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(bytes / 1e6);
+  return `${amount} ${messages[language].mb}`;
 }
 
 function invoiceId(payload: unknown, userId: number): string | undefined {
@@ -112,9 +128,11 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
   const message = update?.message;
   const checkout = update?.pre_checkout_query;
   const transfer = message?.successful_payment || message?.refunded_payment;
-  const command = /^\/(buy|paysupport)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(message?.text || "");
+  const text = message?.text?.trim() || "";
+  const command = /^\/(account|buy|paysupport)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(text);
+  const entry = /^\/start(?:@[A-Za-z0-9_]+)?\s+buy$/i.test(text) ? "buy" : command?.[1].toLowerCase();
   const data = callback?.data || "";
-  if (!checkout && !transfer && (!billingEnabled(env) || !command && !data.startsWith("billing:"))) return null;
+  if (!checkout && !transfer && (!billingEnabled(env) || !entry && !data.startsWith("billing:"))) return null;
   const language = currentLanguage();
   const labels = messages[language];
   const id = checkout?.from.id ?? callback?.from.id ?? message?.from?.id;
@@ -148,49 +166,60 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
     return Response.json({ ok: true });
   }
   if (callback) await telegram(env, "answerCallbackQuery", { callback_query_id: callback.id });
-  if (data === "billing:account" && callback?.message) {
-    await telegram(env, "editMessageReplyMarkup", { chat_id: id, message_id: callback.message.message_id,
-      reply_markup: { inline_keyboard: [] },
-    }).catch(() => {});
-    return Response.json({ ok: true });
-  }
+  const back = (target = "billing:account") => ({ text: labels.back, callback_data: target });
+  const menu = (text: string, buttons: { text: string; callback_data?: string; url?: string }[][]) => {
+    const heading = text.split("\n", 1)[0];
+    return telegram(env, callback?.message ? "editMessageText" : "sendMessage", {
+      chat_id: id, ...(callback?.message ? { message_id: callback.message.message_id } : {}),
+      text, entities: [{ type: "bold", offset: 0, length: heading.length }], reply_markup: { inline_keyboard: buttons },
+    });
+  };
   try {
-    if (command?.[1].toLowerCase() === "paysupport" && command[2]?.trim()) {
+    if (entry === "account" || data === "billing:account") {
+      const account = await billingAction<BillingAccount>(env, id, { op: "account" });
+      const active = account.expires > Date.now();
+      const usage = active ? labels.unlimited : `${labels.left} · ${dataSize(account.bytes, language)} / ${dataSize(DAILY_DOWNLOAD_BYTES, language)}`;
+      await menu(`${labels.account}\n\n${usage}\n${labels.subtitle} · ${subtitleTime(account.seconds, language)}`, [
+        ...purchaseButton(language, false).inline_keyboard,
+        ...(active ? purchaseButton(language, true).inline_keyboard : []),
+      ]);
+    } else if (entry === "paysupport" && command?.[2]?.trim()) {
       await telegram(env, "sendMessage", { chat_id: owner, text: `${labels.support} · ${id}\n${command[2].trim().slice(0, 1000)}` });
       await telegram(env, "sendMessage", { chat_id: id, text: labels.forwarded });
-    } else if (command?.[1].toLowerCase() === "paysupport" || data === "billing:help") {
-      await telegram(env, "sendMessage", { chat_id: id, text: labels.help });
+    } else if (entry === "paysupport" || data === "billing:help") {
+      await menu(`${labels.support}\n\n${labels.help}`, [[back()]]);
     } else {
       const units = /^billing:(hours|add):([1-9]\d{0,12})$/.exec(data);
       const hours = Number(units?.[2] || 1);
-      if ((!units && data !== "billing:plan" && command?.[1].toLowerCase() !== "buy") || hours > MAX_EXTRA_HOURS) return Response.json({ ok: true });
+      if ((!units && data !== "billing:plan" && entry !== "buy") || hours > MAX_EXTRA_HOURS) return Response.json({ ok: true });
       if (units?.[1] === "hours") {
-        await telegram(env, "editMessageText", { chat_id: id, message_id: callback?.message?.message_id,
-          text: `${labels.extra}\n${hours} ${labels.hours} · ⭐ ${hours * SUBTITLE_HOUR_STARS}\n${labels.extraDesc}`,
-          reply_markup: { inline_keyboard: [[
-            { text: "−", callback_data: `billing:hours:${Math.max(1, hours - 1)}` },
-            { text: String(hours), callback_data: `billing:hours:${hours}` },
-            { text: "+", callback_data: `billing:hours:${Math.min(MAX_EXTRA_HOURS, hours + 1)}` },
-          ], [{ text: `${labels.pay} · ⭐ ${hours * SUBTITLE_HOUR_STARS}`, callback_data: `billing:add:${hours}` }]] },
-        });
+        await menu(`${labels.extra}\n\n${labels.extraDesc}`, [[
+          { text: "−", callback_data: `billing:hours:${Math.max(1, hours - 1)}` },
+          { text: String(hours), callback_data: `billing:hours:${hours}` },
+          { text: "+", callback_data: `billing:hours:${Math.min(MAX_EXTRA_HOURS, hours + 1)}` },
+        ], [{ text: `${labels.pay} · ⭐ ${hours * SUBTITLE_HOUR_STARS}`, callback_data: `billing:add:${hours}` }], [back()]]);
       } else {
         const orderId = newId();
         const kind = units ? "hours" : "plan";
         const order = await billingAction<BillingReply>(env, id, { op: "order", id: orderId, kind, hours });
         if (!order.ok) {
-          await telegram(env, "sendMessage", { chat_id: id, text: labels.needPlan, reply_markup: purchaseButton(language, false) });
+          await menu(`${labels.pro}\n\n${labels.needPlan}`, [...purchaseButton(language, false).inline_keyboard, [back()]]);
         } else {
           const title = kind === "plan" ? labels.pro : `${hours} ${labels.hours}`;
-          await telegram(env, "sendInvoice", { chat_id: id, title,
-            description: kind === "plan" ? labels.planDesc : labels.extraDesc,
+          const description = kind === "plan" ? labels.planDesc : labels.extraDesc;
+          const url = await telegram<string>(env, "createInvoiceLink", { title, description,
             payload: `bd1:${id}:${orderId}`, provider_token: "", currency: "XTR",
-            prices: [{ label: title, amount: order.stars }], start_parameter: "billing",
+            prices: [{ label: title, amount: order.stars }],
           });
+          await menu(`${title}\n\n${description}`, [
+            [{ text: `${labels.pay} · ⭐ ${order.stars}`, url }],
+            [back(kind === "hours" ? `billing:hours:${hours}` : "billing:account")],
+          ]);
         }
       }
     }
   } catch {
-    await telegram(env, "sendMessage", { chat_id: id, text: labels.down }).catch(() => {});
+    await menu(labels.down, [[back()]]).catch(() => {});
   }
   return Response.json({ ok: true });
 }
@@ -220,13 +249,20 @@ export async function reviewTomanReceipt(env: BillingEnv, callback: NonNullable<
 }
 
 export async function billingNotice(env: BillingEnv, id: number, language: Language,
-  issue: "quota" | "adult" | "needPlan" | "noTime" | "down", chatId = id): Promise<void> {
+  issue: "quota" | "exhausted" | "adult" | "needPlan" | "noTime" | "down", chatId = id): Promise<void> {
   const labels = messages[language];
   const account = issue === "quota" && chatId === id
     ? await billingAction<BillingAccount>(env, id, { op: "account" }).catch(() => null) : null;
-  const left = account ? `\n${labels.left} · ${new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(account.bytes / 1e6)} MB` : "";
-  await telegram(env, "sendMessage", { chat_id: chatId, text: labels[issue] + left,
-    ...(chatId === id && issue !== "down" ? { reply_markup: purchaseButton(language, issue === "noTime") } : {}) });
+  let text = account?.exhausted ? labels.exhausted : labels[issue];
+  if (account && account.bytes > 0) text += `\n${labels.left} · ${dataSize(account.bytes, language)}`;
+  let reply_markup;
+  if (chatId === id && issue !== "down") reply_markup = purchaseButton(language, issue === "noTime");
+  if (chatId !== id && (issue === "quota" || issue === "exhausted")) {
+    const bot = await telegram<{ username?: string }>(env, "getMe", {}).catch(() => null);
+    if (bot?.username) reply_markup = { inline_keyboard: [[{ text: labels.buy, url: `https://t.me/${bot.username}?start=buy` }]] };
+    else text += `\n${labels.privateBuy}`;
+  }
+  await telegram(env, "sendMessage", { chat_id: chatId, text, ...(reply_markup ? { reply_markup } : {}) });
 }
 
 export async function holdUsage(env: BillingEnv, id: number, kind: "bytes" | "seconds", amount: number): Promise<BillingReply> {
@@ -236,11 +272,14 @@ export async function holdUsage(env: BillingEnv, id: number, kind: "bytes" | "se
 }
 
 export async function finishUsage(env: BillingEnv, id: number, hold: string, op: "use" | "release", amount?: number,
-  language?: Language): Promise<void> {
+  notice?: { language: Language; chatId: number; subtitle?: boolean }): Promise<void> {
   const result = await billingAction<BillingReply>(env, id, { op, id: hold, amount });
-  if (op === "use" && language && result.changed)
-    await telegram(env, "sendMessage", { chat_id: id, text: `${messages[language].subtitle} · ${timeLeft(result.seconds ?? 0)}`,
-      reply_markup: purchaseButton(language, true),
+  if (result.exhausted && notice)
+    await billingNotice(env, id, notice.language, "exhausted", notice.chatId).catch(() => console.warn("download allowance notification unavailable"));
+  if (notice?.subtitle && op === "use" && result.changed)
+    await telegram(env, "sendMessage", { chat_id: id,
+      text: `${messages[notice.language].subtitle} · ${subtitleTime(result.seconds ?? 0, notice.language)}`,
+      reply_markup: purchaseButton(notice.language, true),
     }).catch(() => console.warn("subtitle balance notification unavailable"));
 }
 
@@ -264,7 +303,7 @@ export async function sendWithinAllowance<T>(
     if (hold.id) await finishUsage(env, userId, hold.id, "release").catch(() => {});
     throw error;
   }
-  if (hold.id) await finishUsage(env, userId, hold.id, "use", deliveredBytes(result) ?? bytes ?? undefined)
+  if (hold.id) await finishUsage(env, userId, hold.id, "use", deliveredBytes(result) ?? bytes ?? undefined, { language, chatId })
     .catch(() => console.warn("download allowance settlement unavailable"));
   return result;
 }

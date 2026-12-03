@@ -9,7 +9,7 @@ const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/b
     plugin.onResolve({ filter: /^\.\/localization$/ }, args => ({ path: args.path, namespace: 'stub' }));
     plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const currentLanguage=()=>"fa"; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
   } }] });
-const { billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, reviewTomanReceipt } =
+const { billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 function fixture() {
@@ -64,8 +64,9 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
   const f = fixture(), sent = [];
   const fetch = globalThis.fetch;
   globalThis.fetch = async (target, options) => {
-    sent.push({ method: new URL(target).pathname.split('/').at(-1), body: JSON.parse(options.body) });
-    return Response.json({ ok: true, result: { message_id: 7 } });
+    const method = new URL(target).pathname.split('/').at(-1);
+    sent.push({ method, body: JSON.parse(options.body) });
+    return Response.json({ ok: true, result: method === 'createInvoiceLink' ? 'https://t.me/$test' : { message_id: 7 } });
   };
   const click = (data) => handleBillingUpdate(f.env, { callback_query: {
     id: 'click', from: { id: 42 }, data, message: { message_id: 6, chat: { id: 42 } },
@@ -75,8 +76,11 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
   } }, 900);
   try {
     await click('billing:plan');
-    const plan = sent.findLast(call => call.method === 'sendInvoice').body;
+    const plan = sent.findLast(call => call.method === 'createInvoiceLink').body;
     assert.equal(plan.prices[0].amount, 47);
+    assert.equal(sent.at(-1).method, 'editMessageText');
+    assert.equal(sent.at(-1).body.message_id, 6);
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/$test');
     const terms = { currency: 'XTR', total_amount: 47, invoice_payload: plan.payload };
     const checkout = (from, total_amount) => handleBillingUpdate(f.env, {
       pre_checkout_query: { ...terms, id: 'pre', from: { id: from }, total_amount },
@@ -92,11 +96,15 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
     await payment(terms, 42, 'plan-charge');
     assert.equal((await f.action({ op: 'account' })).seconds, 3600);
     assert.equal((await f.action(hold(2, 'bytes', 2_000_000_000))).unlimited, true);
+    await click('billing:account');
+    assert.match(sent.at(-1).body.text, /حجم دانلودت نامحدوده/);
+    assert.match(sent.at(-1).body.text, /۱ ساعت/);
     await click('billing:hours:2');
     assert.ok(sent.at(-1).body.reply_markup.inline_keyboard[0].some(button => button.callback_data === 'billing:hours:3'));
     await click('billing:add:2');
-    const extra = sent.findLast(call => call.method === 'sendInvoice').body;
+    const extra = sent.findLast(call => call.method === 'createInvoiceLink').body;
     assert.equal(extra.prices[0].amount, 70);
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[1][0].callback_data, 'billing:hours:2');
     await payment({ currency: 'XTR', total_amount: 70, invoice_payload: extra.payload }, 42, 'extra-charge');
     assert.equal((await f.action(hold(3, 'seconds', 600))).ok, true);
     await f.action({ op: 'release', id: key(3) });
@@ -142,24 +150,69 @@ test('a receipt submitted before checkout closed can still be approved once by t
   } finally { globalThis.fetch = originalFetch; f.close(); }
 });
 
-test('out-of-quota users see a direct purchase button, and old account buttons are removed', async () => {
+test('spending the last bytes sends one purchase prompt, while a reservation alone does not', async () => {
+  const f = fixture(), sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_target, options) => {
+    sent.push(JSON.parse(options.body));
+    return Response.json({ ok: true });
+  };
+  try {
+    const notice = { language: 'fa', chatId: 42 };
+    const a = await f.action(hold(1, 'bytes', 200_000_000));
+    const b = await f.action(hold(2, 'bytes', 100_000_000));
+    await finishUsage(f.env, 42, a.id, 'use', 200_000_000, notice);
+    assert.equal(sent.length, 0);
+    await finishUsage(f.env, 42, b.id, 'use', 100_000_000, notice);
+    await finishUsage(f.env, 42, b.id, 'use', 100_000_000, notice);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /حجم رایگان امروزت تموم شد/);
+    assert.equal(sent[0].reply_markup.inline_keyboard[0][0].callback_data, 'billing:plan');
+    await assert.rejects(sendWithinAllowance(f.env, 42, 1, () => assert.fail('quota must block delivery'), () => 1));
+    assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data, 'billing:plan');
+  } finally { globalThis.fetch = originalFetch; f.close(); }
+});
+
+test('purchase and account commands open private menus, while navigation edits the same message', async () => {
   const f = fixture(), sent = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (target, options) => {
-    sent.push({ method: new URL(target).pathname.split('/').at(-1), body: JSON.parse(options.body) });
-    return Response.json({ ok: true });
+    const method = new URL(target).pathname.split('/').at(-1);
+    sent.push({ method, body: JSON.parse(options.body) });
+    return Response.json({ ok: true, result: method === 'getMe' ? { username: 'testbot' } : 'https://t.me/$test' });
   };
+  const command = (text, chat = 42) => handleBillingUpdate(f.env, { message: { from: { id: 42 }, chat: { id: chat }, text } }, 900);
+  const click = data => handleBillingUpdate(f.env, { callback_query: {
+    id: 'click', from: { id: 42 }, data, message: { message_id: 8, chat: { id: 42 } },
+  } }, 900);
   try {
     await billingNotice(f.env, 42, 'fa', 'quota');
     assert.match(sent.at(-1).body.text, /۳۰۰ مگ دانلود رایگان/);
     assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard.map(row => row.map(b => b.callback_data)), [['billing:plan']]);
     await billingNotice(f.env, 42, 'en', 'noTime');
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].callback_data, 'billing:hours:1');
-    assert.equal(await handleBillingUpdate(f.env, { message: { from: { id: 42 }, chat: { id: 42 }, text: '/account' } }, 900), null);
-    await handleBillingUpdate(f.env, { callback_query: {
-      id: 'old', from: { id: 42 }, data: 'billing:account', message: { message_id: 8, chat: { id: 42 } },
-    } }, 900);
-    assert.equal(sent.at(-1).method, 'editMessageReplyMarkup');
-    assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard, []);
+    await billingNotice(f.env, 42, 'en', 'exhausted', -100);
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/testbot?start=buy');
+    sent.length = 0;
+    await command('/account@testbot', -100);
+    assert.equal(sent.length, 0);
+    await command('/account@testbot');
+    assert.equal(sent.at(-1).method, 'sendMessage');
+    assert.match(sent.at(-1).body.text, /۳۰۰ مگ/);
+    assert.match(sent.at(-1).body.text, /۰ ثانیه/);
+    assert.equal(sent.at(-1).body.entities[0].type, 'bold');
+    await click('billing:plan');
+    assert.equal(sent.at(-1).method, 'editMessageText');
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[1][0].callback_data, 'billing:account');
+    await click('billing:account');
+    assert.equal(sent.at(-1).method, 'editMessageText');
+    assert.equal(sent.at(-1).body.message_id, 8);
+    assert.equal(sent.filter(call => call.method === 'sendMessage').length, 1);
+    for (const text of ['/buy', '/start buy']) {
+      await command(text);
+      assert.equal(sent.at(-2).method, 'createInvoiceLink');
+      assert.equal(sent.at(-1).method, 'sendMessage');
+      assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/$test');
+    }
   } finally { globalThis.fetch = originalFetch; f.close(); }
 });

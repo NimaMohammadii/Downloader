@@ -2375,7 +2375,7 @@ export default {
             return Response.json({ ok: true, value: result });
           }
           await finishUsage(env, userId, input?.id || "", operation === "billing-use" ? "use" : "release",
-            input?.amount, input?.subtitle ? language : undefined);
+            input?.amount, { language, chatId, subtitle: input?.subtitle });
           return Response.json({ ok: true, value: { ok: true } });
         }
         if ((body.op as string) === "subtitle-state") {
