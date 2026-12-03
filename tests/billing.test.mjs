@@ -3,13 +3,13 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { build } from 'esbuild';
 
-const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/billing"; export * from "./src/billing-store";',
+const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/billing"; export * from "./src/billing-store"; export * from "./src/toman-checkout";',
   resolveDir: process.cwd(), loader: 'ts' }, platform: 'node', bundle: true, format: 'esm', write: false,
   plugins: [{ name: 'fixed-user-language', setup(plugin) {
     plugin.onResolve({ filter: /^\.\/localization$/ }, args => ({ path: args.path, namespace: 'stub' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const currentLanguage=()=>"fa";' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const currentLanguage=()=>"fa"; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
   } }] });
-const { billingStore, handleBillingUpdate, sendWithinAllowance } =
+const { billingStore, handleBillingUpdate, sendWithinAllowance, handleTomanUpdate, handleTomanWeb } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 function fixture() {
@@ -117,4 +117,55 @@ test('Worker sends cannot consume allowance on a definitive failed delivery', as
     await send(250_000_000, async () => ({ size: 245_000_000 }));
     assert.equal((await f.action({ op: 'account' })).bytes, 55_000_000);
   } finally { f.close(); }
+});
+
+test('external receipt checkout requires the account login and only the owner can credit a receipt once', async () => {
+  const f = fixture(), sent = [];
+  f.env.TOMAN_CARD_NUMBER = '1111222233334444';
+  const owner = 900, otherAdmin = 901;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (target, options) => {
+    sent.push({ method: new URL(target).pathname.split('/').at(-1),
+      body: options.body instanceof FormData ? options.body : JSON.parse(options.body) });
+    return Response.json({ ok: true });
+  };
+  const base = 'https://downloader.example/toman';
+  const request = (body, cookie) => new Request(base, { ...(body ? { method: 'POST', body } : {}),
+    headers: { origin: 'https://downloader.example', ...(cookie ? { cookie } : {}) } });
+  const visit = (body, cookie) => handleTomanWeb(request(body, cookie), f.env, owner);
+  const signIn = async user => {
+    await handleTomanUpdate(f.env, { message: { from: { id: user }, chat: { id: user }, text: '/webcode' } }, owner);
+    const code = sent.at(-1).body.reply_markup.inline_keyboard[0][0].copy_text.text;
+    const login = new URLSearchParams({ op: 'login', code });
+    const response = await visit(login);
+    assert.equal(response.status, 303);
+    assert.equal((await visit(login)).status, 400);
+    return response.headers.get('set-cookie').split(';')[0];
+  };
+  try {
+    assert.doesNotMatch(await (await visit()).text(), /1111222233334444/);
+    const cookie = await signIn(42);
+    assert.match(await (await visit(undefined, cookie)).text(), /1111222233334444/);
+    const form = new FormData();
+    form.set('op', 'receipt'); form.set('kind', 'plan');
+    form.set('receipt', new Blob(['%PDF-fixture receipt'], { type: 'application/pdf' }), 'receipt.pdf');
+    const crossOrigin = new Request(base, { method: 'POST', body: form, headers: { cookie, origin: 'https://elsewhere.example' } });
+    assert.equal((await handleTomanWeb(crossOrigin, f.env, owner)).status, 403);
+    assert.equal((await visit(form, cookie)).status, 303);
+    assert.equal((await f.action({ op: 'account' })).seconds, 0);
+    const adminFiles = sent.filter(call => call.method === 'sendDocument');
+    assert.deepEqual(adminFiles.map(call => call.body.get('chat_id')), [String(owner)]);
+    const action = JSON.parse(adminFiles[0].body.get('reply_markup')).inline_keyboard[0][0].callback_data;
+    const approve = actor => handleTomanUpdate(f.env, { callback_query: {
+      id: 'check', from: { id: actor }, data: action, message: { message_id: 8, chat: { id: owner } },
+    } }, owner);
+    await approve(otherAdmin);
+    assert.equal((await f.action({ op: 'account' })).seconds, 0);
+    await approve(owner); await approve(owner);
+    assert.equal((await f.action({ op: 'account' })).seconds, 3600);
+    assert.equal((await f.action(hold(5, 'bytes', 2_000_000_000))).unlimited, true);
+    const otherCookie = await signIn(43);
+    assert.equal((await visit(form, otherCookie)).status, 409);
+    assert.equal(sent.filter(call => call.method === 'sendDocument').length, 1);
+  } finally { globalThis.fetch = originalFetch; f.close(); }
 });

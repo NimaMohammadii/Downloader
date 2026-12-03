@@ -1,5 +1,6 @@
 import { instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
 import { handleBillingUpdate } from "./billing";
+import { handleTomanUpdate, handleTomanWeb } from "./toman-checkout";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
 import { enforceRestriction } from "./restrictions";
@@ -21,6 +22,7 @@ type Env = Partial<AdminStatsEnv> & InstagramDmEnv & {
   YOUTUBE_DOWNLOAD_WORKFLOW: Parameters<typeof queueInstagramDm>[0]["YOUTUBE_DOWNLOAD_WORKFLOW"];
   WEB_APP_CONTAINER: DurableObjectNamespace<WebAppContainer>;
   WEBHOOK_SECRET?: string;
+  TOMAN_CARD_NUMBER?: string;
   MEMBERSHIP_CHANNEL?: string;
   INSTAGRAM_SESSIONID?: string;
   INSTAGRAM_CSRFTOKEN?: string;
@@ -73,6 +75,8 @@ function disabledContainerResponse(request: Request): Response {
 const appWorker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const toman = await handleTomanWeb(request, env, ADMIN_USER_ID);
+    if (toman) return toman;
     const instagramDm = await instagramDmRequest(request, env, (dm, chatId) => queueInstagramDm(env, dm, chatId));
     if (instagramDm) return instagramDm;
     const instagramVisit = await handleInstagramVisit(request, env);
@@ -138,6 +142,8 @@ export default {
         id: actorId, username: actor.username, firstName: actor.first_name, lastName: actor.last_name,
       });
       return await withUserLanguage(env, actorId, async () => {
+        const toman = update && await handleTomanUpdate(env, update, ADMIN_USER_ID);
+        if (toman) return toman;
         const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID);
         return billing || appWorker.fetch(request, env, ctx);
       });
