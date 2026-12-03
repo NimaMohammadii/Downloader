@@ -1,4 +1,5 @@
 import { instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
+import { handleBillingUpdate } from "./billing";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
 import { enforceRestriction } from "./restrictions";
@@ -6,7 +7,7 @@ import { parseBandcampUrl, bandcampFailureDiagnostic } from "./bandcamp";
 import { publicError } from "./public-errors";
 import { handleBroadcastUpdate } from "./broadcast";
 import { handleInstagramVisit, enforceMembership } from "./membership";
-import { PUBLIC_ERROR_MESSAGE, telegramTextMotion, telegramCustomEmoji, type AdminStatsEnv } from "./admin";
+import { ADMIN_USER_ID, PUBLIC_ERROR_MESSAGE, telegramTextMotion, telegramCustomEmoji, type AdminStatsEnv } from "./admin";
 import youtubeWorker, { queueInstagramDm } from "./youtube-main";
 export { AdminStatsStore, DownloadPool, YoutubeDownloaderContainer, YoutubeDownloadWorkflow } from "./youtube-main";
 export { WebAppContainer } from "./web-app";
@@ -125,10 +126,21 @@ export default {
     try {
       const actor = update?.callback_query?.from || update?.message?.from;
       const actorId = actor?.id;
+      if (update?.pre_checkout_query || update?.message?.successful_payment || update?.message?.refunded_payment) {
+        // A failed settlement must return non-2xx so Telegram retries the payment update.
+        try {
+          const response = await withUserLanguage(env, actorId ?? update.pre_checkout_query?.from?.id,
+            () => handleBillingUpdate(env, update, ADMIN_USER_ID));
+          if (response) return response;
+        } catch { return new Response(null, { status: 503 }); }
+      }
       if (Number.isSafeInteger(actorId) && actorId > 0) await recordLanguagePresence(env, {
         id: actorId, username: actor.username, firstName: actor.first_name, lastName: actor.last_name,
       });
-      return await withUserLanguage(env, actorId, () => appWorker.fetch(request, env, ctx));
+      return await withUserLanguage(env, actorId, async () => {
+        const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID);
+        return billing || appWorker.fetch(request, env, ctx);
+      });
     } catch (error) {
       const bandcamp = update && parseBandcampUrl(String(update.message?.text || update.message?.caption || ""));
       console.error("request failed", { type: error instanceof Error ? error.name : "unknown",

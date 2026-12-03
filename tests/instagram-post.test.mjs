@@ -7,6 +7,7 @@ const { outputFiles } = await build({ external: ['node:async_hooks'],
   plugins: [{ name: 'instagram-post-bindings', setup(build) {
     build.onResolve({ filter: /^\.\/admin$/ }, args => ({ path: args.path, namespace: 'test' }));
     build.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: `
+      export const telegramMediaBytes = result => result?.video?.file_size ?? null;
       export const recordUsage=async()=>true; export const recordMediaDelivery=async()=>{}; export const telegramCustomEmoji = (_method, payload) => payload;
       export const telegramTextMotion = async () => {};
       export const telegramFileCache = async () => null;

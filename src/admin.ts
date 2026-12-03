@@ -1,4 +1,5 @@
 import { instagramDmStore } from "./zernio-instagram";
+import { billingStore } from "./billing-store";
 import { createCacheUsage, saveCachedVideo, cacheStatistics, validCachedVideo, type CachedVideo } from "./cache-usage";
 import { telegramFileCacheRequest } from "./telegram-file-cache";
 export { telegramFileCache } from "./telegram-file-cache";
@@ -265,6 +266,7 @@ type StoreEnv = AdminAccessEnv & { BOT_TOKEN?: string };
 
 export type AdminStatsEnv = AdminAccessEnv & {
   ADMIN_STATS: DurableObjectNamespace<AdminStatsStore>;
+  BILLING_ENABLED?: string;
 };
 
 export type ApifyAccount = 1 | 2 | 3 | 4;
@@ -656,6 +658,7 @@ export class AdminStatsStore extends DurableObject<StoreEnv> {
   async alarm(): Promise<void> { await this.broadcasts.alarm(); }
 
   async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/billing") return billingStore(request, this.ctx.storage);
     if (new URL(request.url).pathname === "/instagram-dm-store" && request.method === "POST") return instagramDmStore(request, this.ctx.storage);
     if (new URL(request.url).pathname === "/youtube-subtitles") return subtitleSettings(request, this.ctx.storage);
     if (new URL(request.url).pathname === "/youtube-subtitle-access")

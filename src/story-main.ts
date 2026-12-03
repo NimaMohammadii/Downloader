@@ -1,3 +1,5 @@
+import { sendWithinAllowance } from "./billing";
+import { currentLanguage } from "./localization";
 import { instagramSubtitleEntry } from "./youtube-subtitles";
 import { instagramFileCacheKey } from "./telegram-file-cache";
 import appWorker from "./main";
@@ -6,6 +8,7 @@ import {
   telegramTextMotion,
   telegramCustomEmoji,
   recordMediaDelivery,
+  telegramMediaBytes,
   recordDownload,
   recordSuccessfulDelivery,
   telegramFileCache,
@@ -43,7 +46,7 @@ type TelegramApiResponse<T> = { ok: boolean; result?: T; description?: string };
 export type StoryTarget =
   | { kind: "story"; url: string; username: string; storyId: string | null }
   | { kind: "highlight"; url: string; highlightId: string };
-type MediaCandidate = { kind: "video" | "photo"; url: string; width: number; height: number; storyId?: string; variants?: MediaCandidate[] };
+type MediaCandidate = { kind: "video" | "photo"; url: string; width: number; height: number; size?: number | null; storyId?: string; variants?: MediaCandidate[] };
 type CookieJar = Map<string, string>;
 
 const BASE_URL = "https://downloader.vexaagent.workers.dev";
@@ -503,7 +506,7 @@ async function chooseCandidate(item: any, upload = false): Promise<MediaCandidat
   let unknown: MediaCandidate | null = null;
   for (const candidate of candidates) {
     const size = await probeSize(candidate.url);
-    if (size !== null && size <= limit) return candidate;
+    if (size !== null && size <= limit) return { ...candidate, size };
     if (size === null && !unknown) unknown = candidate;
   }
   return unknown;
@@ -949,6 +952,9 @@ export async function sendResolvedStory(env: Env, target: StoryTarget, update: T
       const sourceId = item.storyId || (target.kind === "story" ? target.storyId : null) ||
         [...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(new URL(item.url).pathname)))].map(b=>b.toString(16).padStart(2,"0")).join("");
       const cacheKey = instagramFileCacheKey(sourceId,0,item.kind === "video" ? "video":"photo",false,true);
+      const sendFile = (method: string, data: Record<string, unknown>, cachedSize?: number) =>
+        sendWithinAllowance(env, history.userId, cachedSize || item.size || (item.kind === "photo" ? 5_000_000 : 20_000_000),
+          () => telegramCall<TelegramMessage>(env.BOT_TOKEN, method, data), telegramMediaBytes, currentLanguage(), message.chat.id);
       let usageSent: unknown;
       let usageCached = false;
       let usageBytes: number | undefined;
@@ -964,12 +970,12 @@ export async function sendResolvedStory(env: Env, target: StoryTarget, update: T
         usageBytes = cached?.fileSize;
         const reference = usageCached ? cached?.sourceMessage : undefined;
         let sent: TelegramMessage;
-        try { sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN,reference ? "copyMessage":"sendPhoto",reference
-          ? {chat_id:payload.chat_id,caption,reply_parameters:payload.reply_parameters,from_chat_id:reference.chatId,message_id:reference.messageId} : payload); }
+        try { sent = await sendFile(reference ? "copyMessage" : "sendPhoto", reference
+          ? {chat_id:payload.chat_id,caption,reply_parameters:payload.reply_parameters,from_chat_id:reference.chatId,message_id:reference.messageId} : payload, usageBytes); }
         catch(error) {
           if (!usageCached || !/wrong.*file|file.*(?:invalid|expired)|file_reference|failed to get.*file|message to copy not found|message can't be copied|message_id_invalid/i.test(String(error))) throw error;
           await telegramFileCache(env,"delete",cacheKey); usageCached = false;
-          sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN,"sendPhoto",{...payload,photo:mediaUrl});
+          sent = await sendFile("sendPhoto",{...payload,photo:mediaUrl});
         }
         usageSent = sent;
         const photo = sent.photo?.at(-1);
@@ -992,12 +998,12 @@ export async function sendResolvedStory(env: Env, target: StoryTarget, update: T
         };
         usageCached = Boolean(cached?.method === "sendVideo");
         let sent: TelegramMessage;
-        try { sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN, "sendVideo", payload); }
+        try { sent = await sendFile("sendVideo", payload, cached?.fileSize); }
         catch (error) {
           if (!cached || !/wrong.*file|file.*(?:invalid|expired)|file_reference|failed to get.*file/i.test(String(error))) throw error;
           usageCached = false;
           await telegramFileCache(env, "delete", cacheKey!);
-          sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN, "sendVideo", { ...payload, video: mediaUrl });
+          sent = await sendFile("sendVideo", { ...payload, video: mediaUrl });
         }
         usageSent = sent;
         if (cacheKey && sent.video?.file_id) await telegramFileCache(env, "put", cacheKey, {

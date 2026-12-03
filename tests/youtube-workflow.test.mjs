@@ -15,6 +15,8 @@ const fileCacheSource = await readFile(new URL('../src/telegram-file-cache.ts', 
 const cacheUsageSource = await readFile(new URL('../src/cache-usage.ts', import.meta.url), 'utf8');
 const catalogSource = await readFile(new URL('../src/youtube-catalog.ts', import.meta.url), 'utf8');
 const instagram = await readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+const billing = await readFile(new URL('../src/billing.ts', import.meta.url), 'utf8');
+const billingStore = await readFile(new URL('../src/billing-store.ts', import.meta.url), 'utf8');
 const { outputFiles } = await build({ external: ['node:async_hooks'],
   stdin: { contents: source + '\nexport {telegramFileCache as actualFileCache} from "./telegram-file-cache"; export {sendInstagramPostDirect} from "./index"; export {sendCachedPost,postCacheKey,buildCachedQualityKeyboard,extractPornhubUrl,handleQualityCallback,handleSubtitleCallback,parseQualityCallback,mediaCacheKey,subtitleButtons}; export {subtitleSettings,subtitleAccessSettings} from "./youtube-subtitles";', loader: 'ts', resolveDir: process.cwd() },
   bundle: true, format: 'esm', write: false,
@@ -23,6 +25,8 @@ const { outputFiles } = await build({ external: ['node:async_hooks'],
     build.onLoad({ filter: /.*/, namespace: 'test' }, args => {
       if (args.path === './telegram-file-cache') return {contents:fileCacheSource,loader:'ts'};
       if (args.path === './cache-usage') return { contents: cacheUsageSource, loader: 'ts' };
+      if (args.path === './billing') return { contents: billing, loader: 'ts' };
+      if (args.path === './billing-store') return { contents: billingStore, loader: 'ts' };
       if (args.path === './youtube-catalog') return { contents: catalogSource, loader: 'ts' };
       if (args.path === './zernio-instagram') return { contents: 'export const instagramDmDeliveryGate = async () => null; export const instagramDmStart = async () => null; export const resolveInstagramDm = async () => [];', loader: 'js' };
       if (args.path === './start-message') return { contents: startSource, loader: 'ts' };
@@ -50,6 +54,7 @@ const { outputFiles } = await build({ external: ['node:async_hooks'],
       if (args.path === './story-main') return { contents: 'export default { fetch() {} }; export const resolveInstagramSessionPost = async () => {throw Error("Unexpected session fallback")}; export const instagramSessionFailure = () => ({code:"unexpected",message:"error"}); export const startInstagramStoryRun = async () => {throw Error("Unexpected Story start")}; export const readInstagramStoryRun = async () => {throw Error("Unexpected Story read")}; export const sendResolvedStory = async () => {throw Error("Unexpected Story send")}; export const instagramProfileStories = async () => []; export const parseStoryTarget = () => null; export const parseInstagramProfileCommand = () => null; export const parseInstagramVideoTarget = () => null; export const parseInstagramAudioTarget = () => null; export const resolveInstagramVideo = () => {}; export const instagramVideoErrorText = () => "error";' };
       if (args.path === './index') return { contents: instagram, loader: 'ts' };
       if (args.path === './admin') return { contents: `
+        export const telegramMediaBytes = result => result?.video?.file_size ?? result?.audio?.file_size ?? null;
         export const recordDownload = async(_env,record)=>{(globalThis.downloadHistory ||= []).push(record);};
         export const isInstagramDownloadLink = text=>/instagram.com\\//.test(text);
         export const telegramTextMotion=async()=>{};

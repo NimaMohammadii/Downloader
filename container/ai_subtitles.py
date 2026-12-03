@@ -413,6 +413,8 @@ def _prepare(video_path: Path, payload: dict, status, identity: str, billing_key
         duration = app.probe_duration(video_path)
         if not 0 < duration <= 10 * 60 * 60:
             raise app.UserVisibleError('❌ مدت ویدیو برای سرویس زیرنویس معتبر نیست؛ سقف سرویس ۱۰ ساعت است.')
+        from download_billing import reserve_subtitle
+        reserve_subtitle(payload, duration)
         CACHE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Cache only caption data, never API keys, source URLs or video files.
         for old in CACHE_ROOT.iterdir():

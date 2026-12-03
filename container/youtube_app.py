@@ -1,5 +1,6 @@
 import asyncio
 from localization import localize_payload, localized_job, TRANSLATED_ERRORS
+from download_billing import billed_job, billing_active, reserve_file, finish_file, finish_current_subtitle, finish_subtitle
 
 import concurrent.futures
 import hashlib
@@ -1262,7 +1263,18 @@ async def upload_complete_file(token: str, method: str, data: dict[str, Any], fi
         size = Path(file[1].name).stat().st_size
     except (OSError, AttributeError, TypeError):
         size = None
-    result = await TELEGRAM_UPLOADER.upload(token, method, data, file)
+    billable = billing_active()
+    reservation = await asyncio.to_thread(reserve_file, size) if billable else None
+    try:
+        result = await TELEGRAM_UPLOADER.upload(token, method, data, file)
+    except BaseException:
+        if reservation:
+            await asyncio.to_thread(finish_file, reservation, False)
+        raise
+    if reservation:
+        await asyncio.to_thread(finish_file, reservation, True, size)
+    if billable:
+        await asyncio.to_thread(finish_current_subtitle)
     try:
         USAGE.delivery(token, data.get("chat_id"), result, size)
     except Exception:
@@ -1404,6 +1416,7 @@ def send_audio_file(
 
 
 @localized_job
+@billed_job
 def process_job(payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("source") == "pornhub":
         from pornhub import process_job as process_pornhub_job
@@ -1568,9 +1581,13 @@ def file_cache(payload: dict[str, Any], op: str, key: str | None, value: dict[st
 
 
 def reuse_cached_file(payload: dict[str, Any], key: str | None, caption: str | None = None, *, reply_markup: dict[str, Any] | None = None, cached: dict[str, Any] | None = None, cache_index: int = 0) -> bool:
+    if payload.get('billing') and payload.get('subtitle'):
+        return False
     cached = cached if cached is not None else file_cache(payload, "get", key)
     copy_ref = cached.get("sourceMessage") if isinstance(cached, dict) and cached.get("method") == "sendPhoto" else None
     if not isinstance(cached, dict) or cached.get("method") not in {"sendAudio", "sendVideo", "sendPhoto", "sendDocument", "sendAnimation"} or not (cached.get("fileId") or copy_ref):
+        return False
+    if payload.get('billing') and not cached.get('fileSize'):
         return False
     data = dict(cached.get("data") or {})
     if caption is not None:
@@ -1582,8 +1599,10 @@ def reuse_cached_file(payload: dict[str, Any], key: str | None, caption: str | N
         data.update(from_chat_id=copy_ref["chatId"], message_id=copy_ref["messageId"])
     else:
         data[{"sendAudio": "audio", "sendVideo": "video", "sendPhoto": "photo", "sendDocument": "document", "sendAnimation": "animation"}[cached["method"]]] = cached["fileId"]
+    reservation = reserve_file(cached.get("fileSize"), payload)
     try:
         sent = telegram_call(payload["botToken"], "copyMessage" if copy_ref else cached["method"], json_payload=data, timeout=90)
+        finish_file(reservation, True, cached.get("fileSize"))
         media = (sent.get("video") or sent.get("audio") or {}) if isinstance(sent, dict) else {}
         try:
             USAGE.delivery(payload["botToken"], payload["chatId"], sent, media.get("file_size", cached.get("fileSize")), cached=True,
@@ -1594,6 +1613,7 @@ def reuse_cached_file(payload: dict[str, Any], key: str | None, caption: str | N
         remember_post_file(payload, {**cached, "data": {**cached.get("data", {}), **({"caption": caption[:1024]} if caption is not None else {})}}, sent, cache_index)
         return True
     except Exception as exc:
+        finish_file(reservation, False)
         if re.search(r"wrong.*file|file.*(?:invalid|expired)|file_reference|failed to get.*file", str(exc), re.I) or (
                 copy_ref and re.search(r"message to copy not found|message can't be copied|message_id_invalid", str(exc), re.I)):
             file_cache(payload, "delete", key)
@@ -1944,6 +1964,7 @@ class InstagramCapture:
             self.run()
 
     @localized_job
+    @billed_job
     def run(self) -> None:
         watchdog = wall_timer = None
         try:
@@ -2236,6 +2257,7 @@ class InstagramCapture:
             self.state = "ready" if sent else "failed"
 
     @localized_job
+    @billed_job
     def send(self) -> dict[str, Any]:
         with self.lock:
             if self.state == "sent":
@@ -2551,6 +2573,7 @@ class InstagramCapture:
         if self.thread.is_alive() and threading.current_thread() is not self.thread:
             self.thread.join(timeout=20)
         if not self.thread.is_alive():
+            finish_subtitle(self.payload, False)
             shutil.rmtree(self.workdir, ignore_errors=True)
             JOB_CAPACITY.release(self.id)
         self.expiry.cancel()
@@ -2629,7 +2652,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_get(self) -> None:
         if self.path in {"/", "/health", "/ping"}:
-            self._send_json(200, {"ok": True, "service": "youtube-yt-dlp-container", "subtitleVersion": 4})
+            self._send_json(200, {"ok": True, "service": "youtube-yt-dlp-container", "subtitleVersion": 4, "billingVersion": 1})
             return
         self._send_json(404, {"ok": False, "error": "not found"})
 

@@ -1,6 +1,8 @@
+import { sendWithinAllowance } from "./billing";
+import { currentLanguage } from "./localization";
 import { instagramSubtitleEntry } from "./youtube-subtitles";
 import { instagramFileCacheKey, instagramPostCacheKey, telegramPostCache, type CachedTelegramPost } from "./telegram-file-cache";
-import { recordMediaDelivery, telegramCustomEmoji, telegramTextMotion, telegramFileCache, recordDownload, recordSuccessfulDelivery, type AdminStatsEnv } from "./admin";
+import { telegramMediaBytes, recordMediaDelivery, telegramCustomEmoji, telegramTextMotion, telegramFileCache, recordDownload, recordSuccessfulDelivery, type AdminStatsEnv } from "./admin";
 
 type Env = Partial<AdminStatsEnv> & {
   BOT_TOKEN: string;
@@ -1807,6 +1809,9 @@ export async function sendInstagramPostDirect(
       const proxyUrl = privateDm ? item.url : await createMediaProxyUrl(env.BOT_TOKEN, item.url);
       const caption = media.length > 1 ? `Instagram • ${index + 1}/${media.length}` : "Instagram";
 
+      const sendFile = (method: string, data: Record<string, unknown>, cachedSize?: number) =>
+        sendWithinAllowance(env, message.from?.id || message.chat.id, cachedSize || item.size || (item.kind === "photo" ? 5_000_000 : 20_000_000),
+          () => telegramCall<TelegramMessage>(env.BOT_TOKEN, method, data), telegramMediaBytes, currentLanguage(), message.chat.id);
       let usageSent: unknown;
       let usageCached = false;
       let usageBytes: number | undefined;
@@ -1823,12 +1828,12 @@ export async function sendInstagramPostDirect(
         usageBytes = cached?.fileSize;
         const reference = usageCached ? cached?.sourceMessage : undefined;
         let sent: TelegramMessage;
-        try { sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN,reference ? "copyMessage":"sendPhoto",reference
-          ? {chat_id:payload.chat_id,caption,reply_parameters:payload.reply_parameters,from_chat_id:reference.chatId,message_id:reference.messageId} : payload); }
+        try { sent = await sendFile(reference ? "copyMessage" : "sendPhoto", reference
+          ? {chat_id:payload.chat_id,caption,reply_parameters:payload.reply_parameters,from_chat_id:reference.chatId,message_id:reference.messageId} : payload, usageBytes); }
         catch(error) {
           if (!usageCached || !/wrong.*file|file.*(?:invalid|expired)|file_reference|failed to get.*file|message to copy not found|message can't be copied|message_id_invalid/i.test(String(error))) throw error;
           await telegramFileCache(env,"delete",key!); usageCached = false;
-          sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN,"sendPhoto",{...payload,photo:proxyUrl});
+          sent = await sendFile("sendPhoto",{...payload,photo:proxyUrl});
         }
         usageSent = sent;
         const photo = sent.photo?.at(-1);
@@ -1855,12 +1860,12 @@ export async function sendInstagramPostDirect(
         };
         usageCached = Boolean(cached?.method === "sendVideo");
         let sent: TelegramMessage;
-        try { sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN, "sendVideo", payload); }
+        try { sent = await sendFile("sendVideo", payload, cached?.fileSize); }
         catch (error) {
           if (!cached || !/wrong.*file|file.*(?:invalid|expired)|file_reference|failed to get.*file/i.test(String(error))) throw error;
           usageCached = false;
           await telegramFileCache(env, "delete", cacheKey!);
-          sent = await telegramCall<TelegramMessage>(env.BOT_TOKEN, "sendVideo", { ...payload, video: proxyUrl });
+          sent = await sendFile("sendVideo", { ...payload, video: proxyUrl });
         }
         usageSent = sent;
         if (cacheKey && sent.video?.file_id) {

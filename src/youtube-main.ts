@@ -1,4 +1,6 @@
 import { instagramDmDeliveryGate, instagramDmStart, resolveInstagramDm, type InstagramDm } from "./zernio-instagram";
+import { billingAction, billingEnabled, billingNotice, finishUsage, holdUsage, sendWithinAllowance } from "./billing";
+import type { BillingAccount } from "./billing-store";
 import { cacheSource } from "./cache-usage";
 import { telegramPostCache, instagramFileCacheKey, instagramPostCacheKey, type TelegramCacheValue } from "./telegram-file-cache";
 import { youtubeCatalogCache } from "./youtube-catalog";
@@ -37,6 +39,7 @@ import {
   recordDownload,
   recordUsage,
   recordMediaDelivery,
+  telegramMediaBytes,
   type UsageSample,
   type ContainerRun,
   type MediaUsage,
@@ -433,6 +436,7 @@ async function mediaCacheContext(env: Env, job: YoutubeDownloadJob) {
   return {
     cacheUrl: `https://downloader.vexaagent.workers.dev/media-cache/${job.id}`,
     cacheToken: await instagramSignature(env.BOT_TOKEN, `cache:${job.id}`),
+    ...(billingEnabled(env) ? { billing: true } : {}),
     mediaCacheKey: await mediaCacheKey(job),
     cacheHistoryKey: jobHistory(job).key, cacheSource: cacheSource(jobHistory(job).source),
     postCacheKey: await postCacheKey(env,job), cacheVisibility: job.publicInstagramCache ? "public" : "access",
@@ -466,12 +470,13 @@ async function postCacheKey(env: Env, job: YoutubeDownloadJob): Promise<string |
 }
 
 async function sendCachedPost(env: Env, job: YoutubeDownloadJob, statusId: number): Promise<ContainerResult | null> {
+  if (billingEnabled(env) && job.subtitle) return null;
   // These paths still need their existing access/quality checks before file reuse.
   if (job.bandcamp || job.social?.platform === "pinterest" || job.instagram && !job.publicInstagramCache) return null;
   const key = await postCacheKey(env,job);
   if (!key) return null;
   const post = await telegramPostCache(env,"get",key);
-  if (!post) return null;
+  if (!post || billingEnabled(env) && post.files.some(file => !file.fileSize)) return null;
   let delivered = 0;
   for (const file of post.files) {
     const rows: SubtitleButton[][] = [];
@@ -488,10 +493,11 @@ async function sendCachedPost(env: Env, job: YoutubeDownloadJob, statusId: numbe
     }
     const parameter = {sendVideo:"video",sendAudio:"audio",sendPhoto:"photo",sendDocument:"document",sendAnimation:"animation"}[file.method];
     try {
-      const sent = await telegramCall(env.BOT_TOKEN,file.sourceMessage ? "copyMessage" : file.method,{...file.data,
+      const sent = await sendWithinAllowance(env, job.userId, file.fileSize,
+        () => telegramCall(env.BOT_TOKEN,file.sourceMessage ? "copyMessage" : file.method,{...file.data,
         ...(file.sourceMessage ? {from_chat_id:file.sourceMessage.chatId,message_id:file.sourceMessage.messageId} : {[parameter]:file.fileId}),chat_id:job.chatId,
         reply_parameters:{message_id:job.requestMessageId,allow_sending_without_reply:true},
-        ...(rows.length ? {reply_markup:{inline_keyboard:rows}} : {})},job.language);
+        ...(rows.length ? {reply_markup:{inline_keyboard:rows}} : {})},job.language), telegramMediaBytes, job.language, job.chatId);
       delivered++;
       await recordMediaDelivery(env,job.userId,job.chatId,sent,true,file.fileSize,
         file.method === "sendVideo" ? {source:cacheSource(jobHistory(job).source),downloadKey:jobHistory(job).key}:undefined);
@@ -514,6 +520,7 @@ async function sendCachedPost(env: Env, job: YoutubeDownloadJob, statusId: numbe
 }
 
 async function sendCachedMedia(env: Env, job: YoutubeDownloadJob, statusId?: number): Promise<boolean> {
+  if (billingEnabled(env) && job.subtitle) return false;
   const key = await mediaCacheKey(job);
   if (!key) return false;
   const legacyKey = job.instagram && (job.instagram.shortcode || job.instagram.mediaId) && job.instagram.kind !== "live"
@@ -521,16 +528,16 @@ async function sendCachedMedia(env: Env, job: YoutubeDownloadJob, statusId?: num
   let cached = await telegramFileCache(env, "get", key);
   const legacy = !cached && legacyKey;
   if (legacy) cached = await telegramFileCache(env,"get",legacy);
-  if (!cached || !["sendAudio","sendVideo"].includes(cached.method)) return false;
+  if (!cached || !["sendAudio","sendVideo"].includes(cached.method) || billingEnabled(env) && !cached.fileSize) return false;
   try {
-    const sent = await telegramCall(env.BOT_TOKEN, cached.method, {
+    const sent = await sendWithinAllowance(env, job.userId, cached.fileSize, async () => telegramCall(env.BOT_TOKEN, cached.method, {
       ...cached.data, [cached.method === "sendAudio" ? "audio" : "video"]: cached.fileId,
       chat_id: job.chatId, reply_parameters: { message_id: job.requestMessageId, allow_sending_without_reply: true },
       ...(cached.method === "sendVideo" && job.instagram?.kind === "replay" && (job.instagram.shortcode || job.instagram.mediaId) ? {
         reply_markup: { inline_keyboard: [await instagramSubtitleEntry(env, job.userId, job.chatId, job.instagram.mediaId ? "s" : "p",
           (job.instagram.mediaId || job.instagram.shortcode)!, job.instagram.videoIndex || 0)].filter(row=>row.length) },
       } : {}),
-    }, job.language);
+    }, job.language), telegramMediaBytes, job.language, job.chatId);
     await recordMediaDelivery(env, job.userId, job.chatId, sent, true, cached.fileSize, cached.method === "sendVideo" ? {source:cacheSource(jobHistory(job).source),downloadKey:jobHistory(job).key}:undefined);
     if (legacy) await telegramFileCache(env,"put",key,cached);
   } catch (error) {
@@ -647,6 +654,19 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
     const inspect = !job.instagramDm && !job.instagramProfile && !job.instagram && !job.instagramPost &&
       !job.instagramPostRequest && !job.reddit && !job.bandcamp && !job.recognition && !job.playlist && !job.social && !job.quality && !job.audioMode && job.source !== "pornhub";
     await step.do("track download request", () => trackJob(this.env, job, inspect ? "pending" : "processing"));
+    if (billingEnabled(this.env)) {
+      const allowed = await step.do("check download allowance", async () => {
+        const account = await billingAction<BillingAccount>(this.env, job.userId, { op: "account" });
+        const active = account.expires > Date.now();
+        const issue = !active && job.source === "pornhub" ? "adult" : !active && job.subtitle ? "needPlan" :
+          job.subtitle && !account.seconds ? "noTime" : !active && !account.bytes ? "quota" : undefined;
+        if (!issue) return true;
+        await billingNotice(this.env, job.userId, job.language!, issue, job.chatId);
+        await trackJob(this.env, job, "failed");
+        return false;
+      });
+      if (!allowed) return;
+    }
     if (job.instagramDm) return this.runInstagramDm(job, step);
     if (job.instagramProfile) return this.runInstagramProfile(job, step);
     if (job.instagramPostRequest) return this.runInstagramPostRequest(job, step);
@@ -1148,10 +1168,11 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
             timeout: "30 minutes",
           },
           async () => {
-            if (job.subtitle) {
-              const capability = await containerResult<{ subtitleVersion?: number }>(this.env, job,
+            if (job.subtitle || billingEnabled(this.env)) {
+              const capability = await containerResult<{ subtitleVersion?: number; billingVersion?: number }>(this.env, job,
                 new Request("http://container/health"));
-              if ((capability.subtitleVersion || 0) < (job.subtitle === "fa" ? 1 : 2)) throw new Error("SUBTITLE_RUNTIME_NOT_READY");
+              if (job.subtitle && (capability.subtitleVersion || 0) < (job.subtitle === "fa" ? 1 : 2)) throw new Error("SUBTITLE_RUNTIME_NOT_READY");
+              if (billingEnabled(this.env) && capability.billingVersion !== 1) throw new Error("BILLING_RUNTIME_NOT_READY");
             }
             return containerResult<ContainerResult>(this.env, job,
               new Request("http://container/download", {
@@ -1397,9 +1418,10 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
       started = true;
       phase = "capture";
       await step.do("begin instagram capture", { retries: { limit: 2, delay: "3 seconds" }, timeout: "1 minute" }, async () => {
-        if (job.subtitle) {
-          const capability = await containerResult<{ subtitleVersion?: number }>(this.env, job, new Request("http://container/health"));
-          if ((capability.subtitleVersion || 0) < 4) throw new Error("SUBTITLE_RUNTIME_NOT_READY");
+        if (job.subtitle || billingEnabled(this.env)) {
+          const capability = await containerResult<{ subtitleVersion?: number; billingVersion?: number }>(this.env, job, new Request("http://container/health"));
+          if (job.subtitle && (capability.subtitleVersion || 0) < 4) throw new Error("SUBTITLE_RUNTIME_NOT_READY");
+          if (billingEnabled(this.env) && capability.billingVersion !== 1) throw new Error("BILLING_RUNTIME_NOT_READY");
         }
         const signature = (await instagramSignature(this.env.BOT_TOKEN, `stop:${job.chatId}:${job.requestMessageId}:${job.userId}`)).slice(0, 16);
         const result = await pooledContainer(this.env, job).instagramRequest("start", {
@@ -2340,8 +2362,23 @@ export default {
       text += decoder.decode();
       try {
         const body = JSON.parse(text) as { op: "get" | "put" | "delete"; key: string; value?: TelegramCacheValue };
+        const operation = body.op as string;
+        const job = /^(?:igdl|ytdl)-(-?\d+)-(\d+)-(\d+)/.exec(cacheRequest[1])!;
+        if (["billing-bytes", "billing-seconds", "billing-use", "billing-release"].includes(operation)) {
+          const input = body.value as unknown as { amount?: number; id?: string; language?: Language; subtitle?: boolean };
+          const userId = Number(job[3]), chatId = Number(job[1]);
+          const language = isLanguage(input?.language) ? input.language : await userLanguage(env, userId);
+          if (operation === "billing-bytes" || operation === "billing-seconds") {
+            const kind = operation === "billing-bytes" ? "bytes" : "seconds";
+            const result = await holdUsage(env, userId, kind, Number(input?.amount));
+            if (!result.ok) await billingNotice(env, userId, language, kind === "bytes" ? "quota" : "noTime", chatId).catch(() => {});
+            return Response.json({ ok: true, value: result });
+          }
+          await finishUsage(env, userId, input?.id || "", operation === "billing-use" ? "use" : "release",
+            input?.amount, input?.subtitle ? language : undefined);
+          return Response.json({ ok: true, value: { ok: true } });
+        }
         if ((body.op as string) === "subtitle-state") {
-          const job = /^(?:igdl|ytdl)-(-?\d+)-(\d+)-(\d+)/.exec(cacheRequest[1])!;
           return Response.json({ ok: true, value: await subtitleState(env, Number(job[3]), Number(job[1])) });
         }
         if (!["get", "put", "delete"].includes(body.op) || !/^[A-Za-z0-9:_-]{1,180}$/.test(body.key || "")) return new Response("Invalid cache request", { status: 400 });

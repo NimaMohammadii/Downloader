@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import messages from '../locales/messages.json';
 
 export type Language = 'fa' | 'en' | 'ru';
-type LanguageEnv = { ADMIN_STATS?: { getByName(name: string): { fetch(input: string, init?: RequestInit): Promise<Response> } }; BOT_TOKEN?: string; WEBHOOK_SECRET?: string };
+type LanguageEnv = { ADMIN_STATS?: { getByName(name: string): { fetch(input: string, init?: RequestInit): Promise<Response> } }; BOT_TOKEN?: string; WEBHOOK_SECRET?: string; BILLING_ENABLED?: string };
 const context = new AsyncLocalStorage<{ language: Language; userId?: number }>();
 export const currentLanguage = (): Language => context.getStore()?.language || 'fa';
 export const presentationLocale = (): string => ({ fa: 'fa-IR', en: 'en-GB', ru: 'ru-RU' })[context.getStore()?.language || 'fa'];
@@ -165,9 +165,10 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
     const { telegramCustomEmoji, telegramTextMotion } = await import('./admin');
     const token = env.BOT_TOKEN; // Keep the authenticated token narrowed across the async scope.
     return context.run({ language, userId }, async () => {
+      const { billingKeyboard } = await import("./billing");
       const payload = localizePayload({ chat_id: message.chat.id,
         ...(query ? { message_id: message.message_id } : {}),
-        ...startMessage(), reply_markup: { inline_keyboard: [] } }, language);
+        ...startMessage(), reply_markup: billingKeyboard(env) }, language);
       const method = query ? 'editMessageText' : 'sendMessage';
       const preview = query ? { ...payload, reply_markup: query.message?.reply_markup || { inline_keyboard: [
         [['fa', 'فارسی 🇮🇷'], ['en', 'English 🇬🇧'], ['ru', 'Русский 🇷🇺']].map(([code, label]) => ({ text: label, callback_data: `startlang:${code}:${userId}` })),
