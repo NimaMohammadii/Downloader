@@ -1,4 +1,4 @@
-import { startMessage } from "./start-message";
+import { instagramDmStartToken, startMessage } from "./start-message";
 import { AsyncLocalStorage } from 'node:async_hooks';
 import messages from '../locales/messages.json';
 
@@ -118,6 +118,8 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
   if (!env.BOT_TOKEN || request.method !== 'POST' || new URL(request.url).pathname !== '/telegram/webhook' ||
       !env.WEBHOOK_SECRET || request.headers.get('x-telegram-bot-api-secret-token') !== env.WEBHOOK_SECRET) return null;
   const update = await request.clone().json().catch(() => null) as any;
+  const commandText = update?.message?.text;
+  if (typeof commandText === 'string' && instagramDmStartToken(commandText)) return null;
   const query = update?.callback_query;
   const message = query?.message || update?.message;
   const userId = (query?.from || update?.message?.from)?.id;

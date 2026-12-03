@@ -106,6 +106,30 @@ test('the production boundary handles /lang before membership and download gates
   assert.equal(f.saved.get('42'),'en');
  }finally{globalThis.fetch=previous;}
 });
+test('the production webhook queues a pending Instagram DM from its Start link',async()=>{
+ const f=fixture(), previous=globalThis.fetch;
+ const token='a'.repeat(32);
+ const dm={accountId:'account',conversationId:'conversation',senderId:'sender',messageId:'reel',attachments:[]};
+ const jobs=[];
+ f.env.ZERNIO_API='fixture-zernio';
+ f.env.YOUTUBE_DOWNLOAD_WORKFLOW={async create(job){jobs.push(job);}};
+ const getByName=f.env.ADMIN_STATS.getByName;
+ f.env.ADMIN_STATS.getByName=name=>name==='instagram-dm'?{async fetch(url,init){
+  const body=JSON.parse(init.body);
+  if(body.action==='connection')return Response.json({accountId:dm.accountId});
+  assert.deepEqual(body,{action:'pair',token,chatId:42});
+  return Response.json({chatId:42,items:[dm]});
+ }}:getByName(name);
+ globalThis.fetch=async()=>Response.json({ok:true,result:{message_id:900}});
+ try{
+  const response=await api.worker.fetch(f.request({message:{message_id:17,chat:{id:42},from:{id:42},text:'/start@FixtureBot igdm_'+token}}),f.env,{});
+  assert.equal(response.status,200);
+  assert.equal(jobs.length,1);
+  assert.deepEqual(jobs[0].params.instagramDm,dm);
+  assert.equal(jobs[0].params.chatId,42);
+  assert.equal(jobs[0].params.requestMessageId,17);
+ }finally{globalThis.fetch=previous;}
+});
 test('multiline prompts, bold help labels and restriction durations translate completely',()=>{
  for(const lang of ['en','ru']){
   for(const source of [

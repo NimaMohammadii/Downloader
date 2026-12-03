@@ -1,3 +1,7 @@
+export function instagramDmStartToken(text?: string): string | undefined {
+  return /^\/start(?:@[A-Za-z0-9_]+)?\s+igdm_([a-f0-9]{32})$/i.exec(text?.trim() ?? "")?.[1];
+}
+
 export function startMessage() {
   const startText = [
     "لینک رو بفرست، فایلش رو همین‌جا بگیر ⚡️",

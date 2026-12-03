@@ -1,6 +1,7 @@
 import { isAdmin, type AdminStatsEnv } from "./admin";
 import { instagramDmMembershipPrompt } from "./membership";
 import { restrictionNotice, userRestriction } from "./restrictions";
+import { instagramDmStartToken } from "./start-message";
 
 const ORIGIN = "https://downloader.vexaagent.workers.dev";
 const WEBHOOK = "/instagram/dm/webhook";
@@ -251,12 +252,12 @@ export async function instagramDmRequest(request: Request, env: InstagramDmEnv, 
 
 export async function instagramDmStart(env: InstagramDmEnv, message: { text?: string; chat: { id: number }; from?: { id: number };
     message_id: number }, queue: QueueDm): Promise<Response | null> {
-  const match = /^\/start(?:@[A-Za-z0-9_]+)?\s+igdm_([a-f0-9]{32})$/i.exec(message.text?.trim() ?? "");
-  if (!match) return null;
+  const token = instagramDmStartToken(message.text);
+  if (!token) return null;
   const chatId = message.chat.id;
   if (!env.ZERNIO_API?.trim() || !env.WEBHOOK_SECRET || chatId <= 0 || !Number.isSafeInteger(chatId) || chatId !== message.from?.id)
     return Response.json({ ok: true });
-  const route = await store<Pairing>(env, "pair", { token: match[1], chatId });
+  const route = await store<Pairing>(env, "pair", { token, chatId });
   const connection = await store<Connection | null>(env, "connection");
   const items = route.items?.filter(dm => dm.accountId === connection?.accountId) ?? [];
   for (const dm of items) await queue(dm, chatId, message.message_id);
