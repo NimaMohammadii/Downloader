@@ -805,7 +805,8 @@ async function instagramVideoRequest(path: string, jar: CookieJar): Promise<any>
 
 // Reuse the authenticated media-info transport already used by /replay.
 // Return every carousel item in order; never substitute a video's cover.
-export async function resolveInstagramSessionPost(shortcode: string, env: Env): Promise<InstagramProfilePost> {
+export async function resolveInstagramSessionPost(shortcode: string, env: Env,
+  options?: { publicOnly: boolean }): Promise<InstagramProfilePost> {
   if (!/^[A-Za-z0-9_-]{1,20}$/.test(shortcode)) throw new StoryError("unavailable");
   const jar = createJar(env);
   if (!authParts(jar)) throw new StoryError("session_missing");
@@ -822,6 +823,7 @@ export async function resolveInstagramSessionPost(shortcode: string, env: Env): 
   const item = (Array.isArray(data.items) ? data.items : []).find((v: any) =>
     [v.pk, v.id].some(value => String(value || "").split("_")[0] === String(id)));
   if (!item) throw new StoryError("unavailable");
+  if (options?.publicOnly && item.user?.is_private !== false) throw new Error("INSTAGRAM_PUBLIC_POST_UNVERIFIED");
   const nodes = Array.isArray(item.carousel_media) ? item.carousel_media : [item];
   if (!nodes.length || nodes.length > 20) throw new StoryError("no_media");
   const groups = nodes.map((node: any) => {

@@ -133,3 +133,67 @@ test('only signed messages for the selected account are paired and a second Tele
     assert.deepEqual(media, [{ kind: 'video', url: 'https://scontent.cdninstagram.com/example.mp4', width: 0, height: 0, size: 1500 }]);
   } finally { f.close(); }
 });
+
+test('Direct reels use the saved session once after a provider failure and send only proven public media', async () => {
+  const { outputFiles } = await build({ entryPoints: ['src/youtube-main.ts'], bundle: true, write: false,
+    format: 'esm', platform: 'node', plugins: [{ name: 'workflow-runtime', setup(b) {
+      b.onResolve({ filter: /^(cloudflare:workers|@cloudflare\/containers)$/ }, args => ({ path: args.path, namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: args.path === 'cloudflare:workers'
+        ? 'export class DurableObject {} export class WorkflowEntrypoint { constructor(_ctx, env) { this.env = env; } }'
+        : 'export class Container {} export function getContainer() { throw Error("Unexpected container download"); }' }));
+    } }] });
+  const { YoutubeDownloadWorkflow } =
+    await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+  const permalink = 'https://www.instagram.com/reel/BA/';
+  const media = 'https://scontent.cdninstagram.com/session.mp4';
+  let provider = 'brightdata';
+  const env = { BOT_TOKEN: 'fixture', ADMIN_IDS: '42', ZERNIO_API: secret,
+    BRIGHTDATA_API_KEY: 'fixture', APIFY_API_TOKEN: 'fixture',
+    INSTAGRAM_SESSIONID: '42:fixture',
+    ADMIN_STATS: { getByName() { return { async fetch(url) {
+      if (new URL(url).pathname === '/instagram-dm-store') return Response.json(connection);
+      if (new URL(url).pathname === '/instagram-api') return Response.json({
+        posts: { provider, account: 1 }, stories: { provider: 'apify', account: 1 },
+      });
+      return Response.json({ ok: true });
+    } }; } },
+  };
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const [selectedProvider, isPrivate] of [
+      ['brightdata', false], ['apify', false], ['brightdata', true], ['brightdata', undefined],
+    ]) {
+      provider = selectedProvider;
+      const attempts = [], sent = [];
+      globalThis.fetch = async (target, opts) => {
+        const url = new URL(target);
+        if (url.hostname === 'zernio.com') return new Response(null, { status: 404 });
+        if (url.hostname === 'api.brightdata.com') {
+          attempts.push('brightdata');
+          return Response.json([{ error: 'Page unavailable', error_code: 'dead_page' }]);
+        }
+        if (url.hostname === 'api.apify.com') {
+          attempts.push('apify');
+          return Response.json({}, { status: 403 });
+        }
+        if (url.hostname === 'i.instagram.com') {
+          attempts.push('session');
+          assert.equal(url.pathname, '/api/v1/media/64/info/');
+          return Response.json({ items: [{ pk: '64', user: { is_private: isPrivate },
+            media_type: 2, video_versions: [{ url: media, width: 720, height: 1280 }] }] });
+        }
+        if (url.href === media) return new Response(null, { headers: { 'content-length': '1500' } });
+        assert.equal(url.hostname, 'api.telegram.org');
+        if (url.pathname.endsWith('/sendVideo')) sent.push(JSON.parse(opts.body));
+        return Response.json({ ok: true, result: { message_id: 10 } });
+      };
+      const workflow = new YoutubeDownloadWorkflow({}, env);
+      await workflow.run({ payload: { id: 'igdl-42-123-42', chatId: 42, userId: 42, requestMessageId: 17,
+        url: permalink, instagramDm: { accountId, senderId: 'sender', conversationId: 'conversation',
+          messageId: 'reel', permalink, attachments: [{ index: 0, kind: 'video' }] } } },
+      { do: (_name, options, execute) => (execute ?? options)() });
+      assert.deepEqual(attempts, [provider, 'session']);
+      assert.deepEqual(sent.map(send => [send.chat_id, send.video]), isPrivate === false ? [[42, media]] : []);
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});

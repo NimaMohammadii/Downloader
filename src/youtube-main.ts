@@ -1263,17 +1263,37 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
       telegramCall<TelegramMessage>(this.env.BOT_TOKEN, "sendMessage", { chat_id: job.chatId,
         text: "⬇️ دارم فایل دایرکت اینستاگرام را آماده می‌کنم…" }, job.language));
     try {
-      const media = await step.do("resolve Instagram Direct attachments", { retries: { limit: 0, delay: "1 second" }, timeout: "8 minutes" }, async () => {
-        const attached = await resolveInstagramDm(this.env, dm).catch(() => []);
-        if (attached.length && (!dm.permalink || attached.length > 1 || attached[0].kind === "video")) return attached;
-        if (dm.permalink) {
+      type DirectMedia = InstagramPostUpload["media"];
+      const primary = await step.do<DirectMedia | { media: DirectMedia; providerError: string }>(
+        "resolve Instagram Direct attachments", { retries: { limit: 0, delay: "1 second" }, timeout: "8 minutes" }, async () => {
+          const attached = await resolveInstagramDm(this.env, dm).catch(() => []);
+          if (!dm.permalink || attached.length > 1 || attached[0]?.kind === "video") return attached;
           const instagramApi = (await instagramApiSettings(this.env)).posts;
-          try { return await resolveInstagramPostForWorkflow(dm.permalink, shortcode, this.instagramEnvironment({ ...job, instagramApi })); }
-          catch (error) { if (!attached.length) throw error; }
-        }
-        if (!attached.length) throw new Error("IG_DM_NO_MEDIA");
-        return attached;
-      });
+          try {
+            return await resolveInstagramPostForWorkflow(dm.permalink, shortcode, this.instagramEnvironment({ ...job, instagramApi }));
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : "";
+            const providerError = /^(?:TOPAPI|BRIGHTDATA|INSTAGRAM)_[A-Z0-9_]+$/.test(detail) ? detail : "INSTAGRAM_PROVIDER_FAILED";
+            return { media: attached, providerError };
+          }
+        });
+      let media = Array.isArray(primary) ? primary : primary.media;
+      if (!Array.isArray(primary)) {
+        const fallback = await step.do("resolve Instagram Direct with saved session once",
+          { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" }, async () => {
+            try {
+              const post = await resolveInstagramSessionPost(shortcode, this.env, { publicOnly: true });
+              return await instagramProfilePostMedia(post, this.env);
+            } catch (error) {
+              const failure = instagramSessionFailure(error);
+              console.warn("instagram direct session fallback failed", { providerCode: primary.providerError,
+                code: failure.code, status: failure.status });
+              return [];
+            }
+          });
+        if (fallback.length) media = fallback;
+      }
+      if (!media.length) throw new Error("IG_DM_NO_MEDIA");
       const direct = media.length === 1 && media[0].size !== null &&
         media[0].size <= (media[0].kind === "photo" ? 4_800_000 : 19_000_000);
       if (direct) {
