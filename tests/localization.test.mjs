@@ -317,3 +317,8 @@ test('a final welcome edit failure preserves language buttons for retry and neve
   assert.equal(f.saved.get('42'),'en');
  }finally{globalThis.fetch=previous;}
 });
+test('the retired web checkout is unavailable', async () => {
+  const result = await api.worker.fetch(new Request('https://bot/toman'), { BILLING_ENABLED: '1' }, {});
+  assert.equal(result.status, 404);
+  assert.equal(await result.text(), '');
+});

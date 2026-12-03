@@ -31,10 +31,10 @@ def billing_error(payload):
     from youtube_app import UserVisibleError
     language = payload.get('language', 'fa')
     return UserVisibleError({
-        'fa': 'پردازش سهمیه یا اعتبار دانلود کامل نشد. حساب من را بررسی کن.',
-        'en': 'The download allowance could not be applied. Check My account.',
-        'ru': 'Не удалось применить лимит загрузки. Проверьте раздел «Мой аккаунт».',
-    }.get(language, 'پردازش سهمیه دانلود کامل نشد.'))
+        'fa': 'این بار نتونستم دانلود رو کامل کنم. پیام ربات رو ببین و دوباره امتحان کن.',
+        'en': 'I couldn’t finish this download. Check the message from the bot and try again.',
+        'ru': 'Не получилось закончить загрузку. Посмотри сообщение от бота и попробуй ещё раз.',
+    }.get(language, 'این بار نتونستم دانلود رو کامل کنم.'))
 
 
 def exchange(payload, operation, **value):

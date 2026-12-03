@@ -3,13 +3,13 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { build } from 'esbuild';
 
-const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/billing"; export * from "./src/billing-store"; export * from "./src/toman-checkout";',
+const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/billing"; export * from "./src/billing-store";',
   resolveDir: process.cwd(), loader: 'ts' }, platform: 'node', bundle: true, format: 'esm', write: false,
   plugins: [{ name: 'fixed-user-language', setup(plugin) {
     plugin.onResolve({ filter: /^\.\/localization$/ }, args => ({ path: args.path, namespace: 'stub' }));
     plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const currentLanguage=()=>"fa"; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
   } }] });
-const { billingStore, handleBillingUpdate, sendWithinAllowance, handleTomanUpdate, handleTomanWeb } =
+const { billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, reviewTomanReceipt } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 function fixture() {
@@ -33,7 +33,7 @@ function fixture() {
       },
     }) };
   } } };
-  return { env, action: async (body, id = 42) =>
+  return { env, dbs, action: async (body, id = 42) =>
     (await env.ADMIN_STATS.getByName(`billing:${id}`).fetch('https://billing/billing', {
       method: 'POST', body: JSON.stringify(body),
     })).json(), close: () => { for (const db of dbs.values()) db.close(); } };
@@ -119,55 +119,47 @@ test('Worker sends cannot consume allowance on a definitive failed delivery', as
   } finally { f.close(); }
 });
 
-test('external receipt checkout requires the account login and only the owner can credit a receipt once', async () => {
-  const f = fixture(), sent = [];
-  f.env.TOMAN_CARD_NUMBER = '1111222233334444';
-  const owner = 900, otherAdmin = 901;
+test('a receipt submitted before checkout closed can still be approved once by the owner', async () => {
+  const f = fixture();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (target, options) => {
-    sent.push({ method: new URL(target).pathname.split('/').at(-1),
-      body: options.body instanceof FormData ? options.body : JSON.parse(options.body) });
-    return Response.json({ ok: true });
-  };
-  const base = 'https://downloader.example/toman';
-  const request = (body, cookie) => new Request(base, { ...(body ? { method: 'POST', body } : {}),
-    headers: { origin: 'https://downloader.example', ...(cookie ? { cookie } : {}) } });
-  const visit = (body, cookie) => handleTomanWeb(request(body, cookie), f.env, owner);
-  const signIn = async user => {
-    await handleTomanUpdate(f.env, { message: { from: { id: user }, chat: { id: user }, text: '/webcode' } }, owner);
-    const code = sent.at(-1).body.reply_markup.inline_keyboard[0][0].copy_text.text;
-    const login = new URLSearchParams({ op: 'login', code });
-    const response = await visit(login);
-    assert.equal(response.status, 303);
-    assert.equal((await visit(login)).status, 400);
-    return response.headers.get('set-cookie').split(';')[0];
-  };
+  globalThis.fetch = async () => Response.json({ ok: true });
+  const owner = 900, otherAdmin = 901;
   try {
-    const signInPage = await visit();
-    assert.equal(signInPage.headers.get('referrer-policy'), 'same-origin');
-    assert.doesNotMatch(await signInPage.text(), /1111222233334444/);
-    const cookie = await signIn(42);
-    assert.match(await (await visit(undefined, cookie)).text(), /1111222233334444/);
-    const form = new FormData();
-    form.set('op', 'receipt'); form.set('kind', 'plan');
-    form.set('receipt', new Blob(['%PDF-fixture receipt'], { type: 'application/pdf' }), 'receipt.pdf');
-    const crossOrigin = new Request(base, { method: 'POST', body: form, headers: { cookie, origin: 'https://elsewhere.example' } });
-    assert.equal((await handleTomanWeb(crossOrigin, f.env, owner)).status, 403);
-    assert.equal((await visit(form, cookie)).status, 303);
-    assert.equal((await f.action({ op: 'account' })).seconds, 0);
-    const adminFiles = sent.filter(call => call.method === 'sendDocument');
-    assert.deepEqual(adminFiles.map(call => call.body.get('chat_id')), [String(owner)]);
-    const action = JSON.parse(adminFiles[0].body.get('reply_markup')).inline_keyboard[0][0].callback_data;
-    const approve = actor => handleTomanUpdate(f.env, { callback_query: {
-      id: 'check', from: { id: actor }, data: action, message: { message_id: 8, chat: { id: owner } },
-    } }, owner);
+    await f.action({ op: 'account' });
+    const db = f.dbs.get('billing:42');
+    db.exec(`CREATE TABLE toman_receipts (
+      id TEXT PRIMARY KEY, kind TEXT, hours INTEGER, amount INTEGER,
+      digest TEXT, status TEXT, created INTEGER
+    );`);
+    db.prepare("INSERT INTO toman_receipts VALUES (?, 'plan', 1, 180000, 'fixture', 'pending', ?)").run(key(30), Date.now());
+    const approve = actor => reviewTomanReceipt(f.env, { id: 'check', from: { id: actor }, data: 'tm:a:42:' + key(30),
+      message: { message_id: 8, chat: { id: owner } },
+    }, owner);
     await approve(otherAdmin);
     assert.equal((await f.action({ op: 'account' })).seconds, 0);
     await approve(owner); await approve(owner);
     assert.equal((await f.action({ op: 'account' })).seconds, 3600);
-    assert.equal((await f.action(hold(5, 'bytes', 2_000_000_000))).unlimited, true);
-    const otherCookie = await signIn(43);
-    assert.equal((await visit(form, otherCookie)).status, 409);
-    assert.equal(sent.filter(call => call.method === 'sendDocument').length, 1);
+  } finally { globalThis.fetch = originalFetch; f.close(); }
+});
+
+test('out-of-quota users see a direct purchase button, and old account buttons are removed', async () => {
+  const f = fixture(), sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (target, options) => {
+    sent.push({ method: new URL(target).pathname.split('/').at(-1), body: JSON.parse(options.body) });
+    return Response.json({ ok: true });
+  };
+  try {
+    await billingNotice(f.env, 42, 'fa', 'quota');
+    assert.match(sent.at(-1).body.text, /۳۰۰ مگ دانلود رایگان/);
+    assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard.map(row => row.map(b => b.callback_data)), [['billing:plan']]);
+    await billingNotice(f.env, 42, 'en', 'noTime');
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].callback_data, 'billing:hours:1');
+    assert.equal(await handleBillingUpdate(f.env, { message: { from: { id: 42 }, chat: { id: 42 }, text: '/account' } }, 900), null);
+    await handleBillingUpdate(f.env, { callback_query: {
+      id: 'old', from: { id: 42 }, data: 'billing:account', message: { message_id: 8, chat: { id: 42 } },
+    } }, 900);
+    assert.equal(sent.at(-1).method, 'editMessageReplyMarkup');
+    assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard, []);
   } finally { globalThis.fetch = originalFetch; f.close(); }
 });

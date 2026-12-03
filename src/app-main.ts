@@ -1,6 +1,5 @@
 import { instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
-import { handleBillingUpdate } from "./billing";
-import { handleTomanUpdate, handleTomanWeb } from "./toman-checkout";
+import { handleBillingUpdate, reviewTomanReceipt } from "./billing";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
 import { enforceRestriction } from "./restrictions";
@@ -22,7 +21,6 @@ type Env = Partial<AdminStatsEnv> & InstagramDmEnv & {
   YOUTUBE_DOWNLOAD_WORKFLOW: Parameters<typeof queueInstagramDm>[0]["YOUTUBE_DOWNLOAD_WORKFLOW"];
   WEB_APP_CONTAINER: DurableObjectNamespace<WebAppContainer>;
   WEBHOOK_SECRET?: string;
-  TOMAN_CARD_NUMBER?: string;
   MEMBERSHIP_CHANNEL?: string;
   INSTAGRAM_SESSIONID?: string;
   INSTAGRAM_CSRFTOKEN?: string;
@@ -75,8 +73,9 @@ function disabledContainerResponse(request: Request): Response {
 const appWorker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    const toman = await handleTomanWeb(request, env, ADMIN_USER_ID);
-    if (toman) return toman;
+    if (url.pathname === "/toman" || url.pathname === "/toman/") return new Response(null, {
+      status: 404, headers: { "cache-control": "no-store" },
+    });
     const instagramDm = await instagramDmRequest(request, env, (dm, chatId) => queueInstagramDm(env, dm, chatId));
     if (instagramDm) return instagramDm;
     const instagramVisit = await handleInstagramVisit(request, env);
@@ -142,7 +141,7 @@ export default {
         id: actorId, username: actor.username, firstName: actor.first_name, lastName: actor.last_name,
       });
       return await withUserLanguage(env, actorId, async () => {
-        const toman = update && await handleTomanUpdate(env, update, ADMIN_USER_ID);
+        const toman = update?.callback_query && await reviewTomanReceipt(env, update.callback_query, ADMIN_USER_ID);
         if (toman) return toman;
         const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID);
         return billing || appWorker.fetch(request, env, ctx);

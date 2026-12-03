@@ -165,10 +165,16 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
     const { telegramCustomEmoji, telegramTextMotion } = await import('./admin');
     const token = env.BOT_TOKEN; // Keep the authenticated token narrowed across the async scope.
     return context.run({ language, userId }, async () => {
-      const { billingKeyboard } = await import("./billing");
+      const welcome = startMessage();
+      if (env.BILLING_ENABLED === "1") {
+        welcome.text += "\n\n" + { fa: "هر روز ۳۰۰ مگ دانلود رایگان داری 💜",
+          en: "You get 300 MB of free downloads every day 💜",
+          ru: "Каждый день у тебя есть 300 МБ для бесплатных загрузок 💜",
+        }[language];
+      }
       const payload = localizePayload({ chat_id: message.chat.id,
         ...(query ? { message_id: message.message_id } : {}),
-        ...startMessage(), reply_markup: billingKeyboard(env) }, language);
+        ...welcome, reply_markup: { inline_keyboard: [] } }, language);
       const method = query ? 'editMessageText' : 'sendMessage';
       const preview = query ? { ...payload, reply_markup: query.message?.reply_markup || { inline_keyboard: [
         [['fa', 'فارسی 🇮🇷'], ['en', 'English 🇬🇧'], ['ru', 'Русский 🇷🇺']].map(([code, label]) => ({ text: label, callback_data: `startlang:${code}:${userId}` })),
