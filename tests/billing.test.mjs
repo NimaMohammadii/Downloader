@@ -65,6 +65,7 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
   const fetch = globalThis.fetch;
   f.env.TOMAN_CARD_NUMBER = '0000000000000000';
   let failReceipt = true;
+  let nextMessageId = 100;
   globalThis.fetch = async (target, options) => {
     const method = new URL(target).pathname.split('/').at(-1);
     sent.push({ method, body: JSON.parse(options.body) });
@@ -72,7 +73,8 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
       failReceipt = false;
       return Response.json({ ok: false }, { status: 429 });
     }
-    return Response.json({ ok: true, result: method === 'createInvoiceLink' ? 'https://t.me/$test' : true });
+    return Response.json({ ok: true, result: method === 'createInvoiceLink' ? 'https://t.me/$test' :
+      method === 'sendMessage' ? { message_id: ++nextMessageId } : true });
   };
   const command = (user = 42) => handleBillingUpdate(f.env, { message: { from: { id: user }, chat: { id: user }, text: '/buy' } }, 900);
   const click = (data, user = 42) => handleBillingUpdate(f.env, { callback_query: {
@@ -96,12 +98,17 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
     assert.match(sent.at(-1).body.text, /بعد از تأیید، اشتراکت فعال می‌شه/);
     assert.doesNotMatch(sent.at(-1).body.text, /ادمین|\./);
     const bankMenu = sent.at(-1).body;
-    assert.deepEqual(bankMenu.entities.map(entity => bankMenu.text.slice(entity.offset, entity.offset + entity.length)),
+    assert.deepEqual(bankMenu.entities.filter(entity => entity.type === 'bold').map(entity => bankMenu.text.slice(entity.offset, entity.offset + entity.length)),
       ['💳 کارت‌به‌کارت', 'مبلغ واریز', 'شماره کارت']);
+    assert.deepEqual(bankMenu.entities.filter(entity => entity.type === 'custom_emoji').map(entity => entity.custom_emoji_id),
+      ['5472250091332993630', '5431505596316665041', '5224257782013769471',
+       '5445353829304387411', '5444856076954520455', '5386367538735104399']);
+    assert.equal(bankMenu.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id, '5445353829304387411');
     await submit();
     assert.match(sent.at(-1).body.text, /دوباره بفرست/);
     await submit();
     assert.match(sent.at(-1).body.text, /منتظر تأییده/);
+    const pendingId = nextMessageId;
     assert.doesNotMatch(sent.at(-1).body.text, /ادمین|\./);
     const review = sent.findLast(call => call.method === 'sendPhoto');
     assert.equal(review.body.chat_id, 900);
@@ -112,8 +119,13 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
       message: { message_id: 7, chat: { id } } }, 900);
     await decide(901);
     assert.equal((await f.action({ op: 'account' })).seconds, 0);
+    assert.ok(!sent.some(call => call.method === 'deleteMessage'));
     await decide(900);
     await decide(900);
+    assert.deepEqual(sent.filter(call => call.method === 'deleteMessage').map(call => call.body),
+      [{ chat_id: 42, message_id: pendingId }]);
+    const approved = sent.findLast(call => call.method === 'sendMessage');
+    assert.ok(approved.body.entities.some(entity => entity.custom_emoji_id === '5352871660024246779'));
     assert.equal((await f.action({ op: 'account' })).seconds, 3600);
     await click('billing:hours:1');
     const plus = sent.at(-1).body.reply_markup.inline_keyboard[0][2];

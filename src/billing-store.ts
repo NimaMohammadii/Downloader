@@ -20,7 +20,7 @@ export type BillingAccount = { expires: number; bytes: number; seconds: number; 
 export async function billingStore(request: Request, storage: DurableObjectStorage): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const body = await request.json() as { op: string; id?: string; kind?: string; hours?: number; stars?: number;
-    amount?: number; charge?: string; digest?: string; userId?: number };
+    amount?: number; charge?: string; digest?: string; userId?: number; messageId?: number };
   const sql = storage.sql;
   if (body.op === "toman-claim-digest") {
     if (!/^[a-f0-9]{64}$/.test(body.digest || "") || !Number.isSafeInteger(body.userId) || body.userId! < 1)
@@ -77,6 +77,9 @@ export async function billingStore(request: Request, storage: DurableObjectStora
     );
     CREATE TABLE IF NOT EXISTS toman_order (
       slot INTEGER PRIMARY KEY CHECK (slot=1), id TEXT NOT NULL, kind TEXT NOT NULL, hours INTEGER NOT NULL, amount INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS toman_pending_messages (
+      receipt TEXT NOT NULL, message_id INTEGER NOT NULL, PRIMARY KEY (receipt,message_id)
     );`);
     return Response.json(storage.transactionSync(() => {
       if (body.op === "toman-order" && validId) {
@@ -115,16 +118,31 @@ export async function billingStore(request: Request, storage: DurableObjectStora
         if (delivered) sql.exec("DELETE FROM toman_order WHERE id=?", id);
         return { ok: true };
       }
+      if ((body.op === "toman-notice" || body.op === "toman-notice-cleared") && validId && Number.isSafeInteger(body.messageId) && body.messageId! > 0) {
+        if (body.op === "toman-notice-cleared") {
+          sql.exec("DELETE FROM toman_pending_messages WHERE receipt=? AND message_id=?", id, body.messageId!);
+          return { ok: true };
+        }
+        const receipt = sql.exec<Receipt>("SELECT * FROM toman_receipts WHERE id=?", id).toArray()[0];
+        if (!receipt || !["pending", "sending", "delivery_failed"].includes(receipt.status)) return { ok: false };
+        sql.exec("INSERT OR IGNORE INTO toman_pending_messages VALUES (?,?)", id, body.messageId!);
+        return { ok: true };
+      }
       if (!validId || (body.op !== "toman-approve" && body.op !== "toman-reject")) return { ok: false };
       const receipt = sql.exec<Receipt>("SELECT * FROM toman_receipts WHERE id=?", id).toArray()[0];
-      if (!receipt || !["pending", "sending", "delivery_failed"].includes(receipt.status)) return { ok: false };
+      if (!receipt) return { ok: false };
       const approved = body.op === "toman-approve";
+      const status = approved ? "approved" : "rejected";
+      const messageIds = () => sql.exec<{ message_id: number }>("SELECT message_id FROM toman_pending_messages WHERE receipt=?", id)
+        .toArray().map(row => row.message_id);
+      if (receipt.status === status) return { ok: false, messageIds: messageIds() };
+      if (!["pending", "sending", "delivery_failed"].includes(receipt.status)) return { ok: false };
       if (approved) {
         sql.exec("INSERT INTO billing_purchases(id,kind,hours,stars,created) VALUES (?,?,?,0,?)", id, receipt.kind, receipt.hours, now);
         grant(id, receipt.kind, receipt.hours, "toman:" + id);
       }
-      sql.exec("UPDATE toman_receipts SET status=? WHERE id=?", approved ? "approved" : "rejected", id);
-      return { ok: true };
+      sql.exec("UPDATE toman_receipts SET status=? WHERE id=?", status, id);
+      return { ok: true, messageIds: messageIds() };
     }));
   }
   return Response.json(storage.transactionSync(() => {

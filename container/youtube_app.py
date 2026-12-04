@@ -2378,9 +2378,10 @@ class InstagramCapture:
         if len(data.encode()) > 64:
             return markup
         state = file_cache(self.payload, "subtitle-state", "subtitle") or {}
-        icon = "5296369303661067030" if state.get("locked") else "5206607081334906820" if (state.get("preference") or {}).get("enabled") else "5210952531676504517"
+        locked = state.get("locked")
+        icon = "5296369303661067030" if locked else "5210952531676504517"
         return {"inline_keyboard": [*(markup or {}).get("inline_keyboard", []),
-            [{"text": "زیرنویس", "icon_custom_emoji_id": icon, "callback_data": data}]]}
+            [{"text": "زیرنویس: قفل" if locked else "زیرنویس: غیرفعال", "icon_custom_emoji_id": icon, "callback_data": data}]]}
 
     def social_delivery_options(self, item: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         markup = None

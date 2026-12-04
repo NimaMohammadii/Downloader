@@ -794,7 +794,7 @@ test('the widget sample is requested only for a private admin video selection', 
   assert.equal(audio.jobs[0].params.downloadWidget, undefined);
 });
 
-test('first enable opens twelve languages in four rows; selection persists and edits the same menu',async()=>{
+test('first enable opens twelve languages in four rows; only the language carries to the next video',async()=>{
   const on=await subtitleChoice('ytst|dQw4w9WgXcQ|7|1|1');
   const rows=on.messages.find(m=>m.reply_markup).reply_markup.inline_keyboard;
   assert.deepEqual(rows.slice(0,4).map(r=>r.length),[3,3,3,3]);
@@ -810,12 +810,32 @@ test('first enable opens twelve languages in four rows; selection persists and e
   assert.equal(reopened.messages.find(m=>m.reply_markup).reply_markup.inline_keyboard.slice(0,4).flat().length,12);
   const next=menuFixture({messageId:11,requestMessageId:8});
   const response=await settings(binding,'open',{messageId:11,menu:next});
-  assert.deepEqual((await response.json()).preference,{enabled:true,language:'de'});
+  assert.deepEqual((await response.json()).preference,{enabled:false,language:'de'});
   const job=await subtitleChoice('ytq|dQw4w9WgXcQ|720|7|1',1,{ADMIN_STATS:binding});
   assert.equal(job.jobs[0].params.subtitle,'de');
   assert.ok(!JSON.stringify(job.jobs).includes('private-'));
   const stale=await subtitleChoice('ytst|dQw4w9WgXcQ|7|1|0',1,{ADMIN_STATS:binding});
   assert.ok(!stale.messages.some(m=>m.reply_markup));
+});
+
+test('activating subtitles requires a plan and expiry resets the menu without starting a download',async()=>{
+  const binding=subtitleBinding();
+  let expires=0;
+  const paid={getByName(name){return name==='billing:1' ? {fetch:async()=>Response.json({expires})} : binding.getByName(name);}};
+  const options={BILLING_ENABLED:'1',ADMIN_STATS:paid};
+  const disabled=await subtitleChoice('ytst|dQw4w9WgXcQ|7|1|1',1,options);
+  assert.ok(disabled.messages.some(m=>m.show_alert&&m.text.includes('/buy')));
+  assert.equal((await (await settings(binding,'get')).json()).preference.enabled,false);
+  expires=Date.now()+60_000;
+  await subtitleChoice('ytsl|dQw4w9WgXcQ|7|1|de',1,options);
+  assert.equal((await (await settings(binding,'get')).json()).preference.enabled,true);
+  expires=0;
+  const expired=await subtitleChoice('ytq|dQw4w9WgXcQ|720|7|1',1,options);
+  assert.equal(expired.jobs.length,0);
+  assert.ok(expired.messages.some(m=>m.show_alert&&m.text.includes('/buy')));
+  assert.deepEqual((await (await settings(binding,'get')).json()).preference,{enabled:false,language:'de'});
+  const plain=await subtitleChoice('ytq|dQw4w9WgXcQ|720|7|1',1,options);
+  assert.equal(plain.jobs[0].params.subtitle,undefined);
 });
 
 test('subtitle locks are durable, independent, admin-only and preserve the stored language and enabled preference',async()=>{
@@ -831,7 +851,7 @@ test('subtitle locks are durable, independent, admin-only and preserve the store
   assert.deepEqual(await (await setSubtitleAccess(restarted,{userId:1})).json(),{globalLocked:false,userLocked:true,locked:true});
   const locked=await (await settings(restarted,'get')).json();
   assert.equal(locked.locked,true);assert.deepEqual(locked.preference,{enabled:false,language:'fr'});
-  assert.deepEqual(await storage.get('youtube-subtitles:1'),{enabled:true,language:'fr'});
+  assert.deepEqual(await storage.get('youtube-subtitles:1'),{enabled:false,language:'fr'});
   const rows=subtitleButtons(locked,true);
   assert.equal(rows.flat().length,1);assert.equal(rows[0][0].icon_custom_emoji_id,'5296369303661067030');
   assert.equal((await settings(restarted,'language',{language:'de'})).status,423);

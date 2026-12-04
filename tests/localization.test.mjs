@@ -272,7 +272,8 @@ test('/start asks for a language first, then replaces that same picker with the 
      .map(entity => welcome.text.slice(entity.offset, entity.offset + entity.length));
    assert.ok(formatted('bold').includes({fa:'اشتراک و سهمیه',en:'Plan and allowance',ru:'Подписка и лимиты'}[language]));
    assert.deepEqual(formatted('bot_command'), ['/account', '/buy']);
-   assert.ok(welcome.entities.some(entity => entity.custom_emoji_id === '5217822164362739968'));
+   assert.ok(welcome.entities.some(entity => entity.custom_emoji_id === '5431505596316665041' &&
+     welcome.text.slice(entity.offset, entity.offset + entity.length) === '👑'));
    assert.deepEqual(tg.messages.get(40),{text:'https://example.org/download',document:{file_id:'download'}});
   }
  }finally{globalThis.fetch=previous;}

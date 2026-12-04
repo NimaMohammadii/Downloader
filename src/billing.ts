@@ -13,7 +13,7 @@ type Update = { message?: { from?: { id: number }; chat: { id: number; type?: st
   callback_query?: { id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number } } };
 };
 type BillingReply = { ok: boolean; id?: string; unlimited?: boolean; changed?: boolean; stars?: number; seconds?: number; exhausted?: boolean;
-  amount?: number; pending?: boolean; kind?: "plan" | "hours"; hours?: number };
+  amount?: number; pending?: boolean; kind?: "plan" | "hours"; hours?: number; messageIds?: number[] };
 type TomanOrder = { id: string; kind: "plan" | "hours"; hours: number; amount: number };
 type MenuButton = { text: string; callback_data?: string; url?: string; copy_text?: { text: string } };
 type Action = { op: string; [key: string]: unknown };
@@ -22,7 +22,7 @@ const messages = {
     pro: "اشتراک نامحدود", subtitle: "زمان زیرنویسی که برات مونده", left: "حجم رایگان باقی‌مونده",
     account: "حساب من", back: "‹ برگشت", unlimited: "حجم دانلودت نامحدوده", mb: "مگ",
     buy: "اشتراک نامحدود بگیر", extra: "زمان زیرنویس اضافه کن", pay: "پرداخت با استارز",
-    support: "کمک برای پرداخت", paid: "✅ پرداختت انجام شد و خریدت رو ثبت کردم",
+    support: "کمک برای پرداخت", paid: "✔️ پرداختت انجام شد و خریدت رو ثبت کردم",
     stale: "این پرداخت دیگه معتبر نیست\nیه پرداخت تازه شروع کن",
     down: "یه مشکلی پیش اومد\nچند لحظه دیگه دوباره امتحان کن",
     quota: "روزی ۳۰۰ مگ دانلود رایگان داری\nاین فایل توی حجم باقی‌مونده جا نمی‌شه\nمی‌تونی فایل کم‌حجم‌تر بگیری یا اشتراک نامحدود فعال کنی",
@@ -36,7 +36,7 @@ const messages = {
     extraDesc: "زمان زیرنویست با اشتراک فعال قابل استفاده‌ست",
     hours: "ساعت زیرنویس", forwarded: "پیامت رو برای پشتیبانی فرستادم",
     help: "اگه پرداختت مشکلی داشت، /paysupport رو با توضیحت توی یه پیام بفرست",
-    receiptApproved: "✅ رسیدت تأیید شد و خریدت رو فعال کردم",
+    receiptApproved: "✔️ رسیدت تأیید شد و خریدت رو فعال کردم",
     receiptRejected: "رسیدت تأیید نشد\nاگه پول رو واریز کردی، از /paysupport پیگیری کن",
     receiptReviewed: "این رسید قبلاً بررسی شده",
     receiptOwner: "فقط ادمین اصلی می‌تونه رسید رو بررسی کنه",
@@ -45,7 +45,7 @@ const messages = {
     pro: "Unlimited plan", subtitle: "Subtitle time you’ve got left", left: "Free data left",
     account: "My account", back: "‹ Back", unlimited: "Your downloads are unlimited", mb: "MB",
     buy: "Get unlimited", extra: "Add subtitle time", pay: "Pay with Stars",
-    support: "Payment help", paid: "✅ Payment went through\nI’ve recorded your purchase",
+    support: "Payment help", paid: "✔️ Payment went through\nI’ve recorded your purchase",
     stale: "This payment link has expired\nStart a fresh payment",
     down: "Something went wrong\nGive it another try in a moment",
     quota: "You get 300 MB free every day\nThis file won’t fit in what’s left\nPick a smaller file or get Unlimited",
@@ -59,7 +59,7 @@ const messages = {
     extraDesc: "Use your subtitle time with an active subscription",
     hours: "subtitle hours", forwarded: "I sent your message to support",
     help: "Need a hand with a payment? Send /paysupport and tell us what happened in the same message",
-    receiptApproved: "✅ Your receipt was approved and your purchase is active",
+    receiptApproved: "✔️ Your receipt was approved and your purchase is active",
     receiptRejected: "Your receipt wasn’t approved\nIf you sent the transfer, reach out with /paysupport",
     receiptReviewed: "This receipt has already been checked",
     receiptOwner: "Only the bot owner can check receipts",
@@ -68,7 +68,7 @@ const messages = {
     pro: "Безлимит", subtitle: "Осталось времени для субтитров", left: "Осталось бесплатного трафика",
     account: "Мой аккаунт", back: "‹ Назад", unlimited: "Скачивай без лимита", mb: "МБ",
     buy: "Подключить безлимит", extra: "Добавить время для субтитров", pay: "Оплатить звёздами",
-    support: "Помощь с оплатой", paid: "✅ Оплата прошла\nПокупка записана",
+    support: "Помощь с оплатой", paid: "✔️ Оплата прошла\nПокупка записана",
     stale: "Срок оплаты истёк\nПопробуй начать оплату заново",
     down: "Что-то пошло не так\nПопробуй ещё раз чуть позже",
     quota: "Каждый день у тебя есть 300 МБ бесплатно\nЭтот файл не помещается в остаток\nВыбери файл поменьше или подключи безлимит",
@@ -82,7 +82,7 @@ const messages = {
     extraDesc: "Время для субтитров доступно с активной подпиской",
     hours: "ч субтитров", forwarded: "Я передал твоё сообщение в поддержку",
     help: "Нужна помощь с оплатой? Отправь /paysupport и расскажи, что случилось, в одном сообщении",
-    receiptApproved: "✅ Чек подтверждён, покупка уже активна",
+    receiptApproved: "✔️ Чек подтверждён, покупка уже активна",
     receiptRejected: "Чек не подтвердили\nЕсли перевод уже отправлен, напиши через /paysupport",
     receiptReviewed: "Этот чек уже проверили",
     receiptOwner: "Проверять чеки может только владелец бота",
@@ -93,6 +93,12 @@ const purchaseButton = (language: Language, extra: boolean) => ({ inline_keyboar
   : { text: `${messages[language].buy} · ⭐ ${PLAN_STARS}`, callback_data: "billing:plan" }]] });
 export const billingEnabled = (env: { BILLING_ENABLED?: string }) => env.BILLING_ENABLED === "1";
 const newId = () => crypto.randomUUID().replace(/-/g, "");
+const paymentEmoji: Record<string, string> = {
+  "👑": "5431505596316665041", "💳": "5472250091332993630", "🧾": "5444856076954520455",
+  "⌛": "5386367538735104399", "💰": "5224257782013769471", "⏱": "5382194935057372936",
+  "✔": "5352871660024246779", "🔢": "5445353829304387411",
+};
+const paymentEmojiPattern = /(?:👑|💳|🧾|⌛|💰|⏱|✔|🔢)\uFE0F?/gu;
 
 export async function billingAction<T>(env: BillingEnv, userId: number, action: Action): Promise<T> {
   if (!env.ADMIN_STATS || !Number.isSafeInteger(userId) || userId < 1) throw new Error("BILLING_UNAVAILABLE");
@@ -103,7 +109,25 @@ export async function billingAction<T>(env: BillingEnv, userId: number, action: 
   return response.json();
 }
 
-async function telegram<T>(env: BillingEnv, method: string, payload: object): Promise<T> {
+async function telegram<T>(env: BillingEnv, method: string, payload: Record<string, unknown>): Promise<T> {
+  if (/^(sendMessage|editMessageText|sendPhoto|sendDocument)$/.test(method)) {
+    const field = typeof payload.caption === "string" ? "caption" : "text";
+    const entityField = field === "caption" ? "caption_entities" : "entities";
+    const text = payload[field];
+    if (typeof text === "string") {
+      const custom = [...text.matchAll(paymentEmojiPattern)].map(match => ({
+        type: "custom_emoji", offset: match.index, length: match[0].length, custom_emoji_id: paymentEmoji[match[0].replace(/\uFE0F/g, "")],
+      }));
+      if (custom.length) payload = { ...payload, [entityField]: [...(Array.isArray(payload[entityField]) ? payload[entityField] : []), ...custom]
+        .sort((a, b) => a.offset - b.offset) };
+    }
+    const markup = payload.reply_markup as { inline_keyboard?: MenuButton[][] } | undefined;
+    if (markup?.inline_keyboard) payload = { ...payload, reply_markup: { inline_keyboard: markup.inline_keyboard.map(row => row.map(button => {
+      const icon = [...button.text.matchAll(paymentEmojiPattern)][0];
+      return icon?.index === 0 ? { ...button, text: button.text.slice(icon[0].length).trimStart(),
+        icon_custom_emoji_id: paymentEmoji[icon[0].replace(/\uFE0F/g, "")] } : button;
+    })) } };
+  }
   const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
     signal: AbortSignal.timeout(6000),
@@ -115,7 +139,7 @@ async function telegram<T>(env: BillingEnv, method: string, payload: object): Pr
 }
 
 const tomanText = (amount: number) => `${new Intl.NumberFormat("fa").format(amount)} تومان`;
-const tomanPending = "⏳ رسیدت منتظر تأییده\nنتیجه رو همین‌جا بهت خبر می‌دم";
+const tomanPending = "⌛ رسیدت منتظر تأییده\nنتیجه رو همین‌جا بهت خبر می‌دم";
 const paymentHeading = (text: string) => ({ type: "bold", offset: 0, length: text.split("\n", 1)[0].length });
 
 async function submitTelegramReceipt(env: BillingEnv, user: number, owner: number, order: TomanOrder,
@@ -133,8 +157,8 @@ async function submitTelegramReceipt(env: BillingEnv, user: number, owner: numbe
   try {
     await telegram(env, photo ? "sendPhoto" : "sendDocument", {
       chat_id: owner, [photo ? "photo" : "document"]: file.file_id, protect_content: true,
-      caption: `رسید کارت‌به‌کارت Downloader\nکاربر · ${user}\n${product} · ${tomanText(order.amount)}\nقبل از تأیید، واریز رو با گردش حساب تطبیق بده`,
-      reply_markup: { inline_keyboard: [[{ text: "تأیید پرداخت", callback_data: `tm:a:${user}:${order.id}` },
+      caption: `🧾 رسید کارت‌به‌کارت Downloader\nکاربر · ${user}\n${product} · ${tomanText(order.amount)}\nقبل از تأیید، واریز رو با گردش حساب تطبیق بده`,
+      reply_markup: { inline_keyboard: [[{ text: "✔️ تأیید پرداخت", callback_data: `tm:a:${user}:${order.id}` },
         { text: "رد رسید", callback_data: `tm:r:${user}:${order.id}` }]] },
     });
   } catch {
@@ -223,7 +247,11 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       const accepted = receipt.file_id && receipt.file_unique_id && (photo || /^(application\/pdf|image\/(jpeg|png|webp))$/.test(receipt.mime_type || ""));
       const reply = accepted ? await submitTelegramReceipt(env, id, owner, order, receipt, Boolean(photo))
         : "🧾 لطفاً عکس رسید یا فایل PDF رو بفرست";
-      await telegram(env, "sendMessage", { chat_id: id, text: reply, entities: [paymentHeading(reply)] });
+      const notice = await telegram<{ message_id?: number }>(env, "sendMessage", { chat_id: id, text: reply, entities: [paymentHeading(reply)] });
+      if (reply === tomanPending && notice?.message_id) {
+        const saved = await billingAction<BillingReply>(env, id, { op: "toman-notice", id: order.id, messageId: notice.message_id });
+        if (!saved.ok) await telegram(env, "deleteMessage", { chat_id: id, message_id: notice.message_id }).catch(() => {});
+      }
       return Response.json({ ok: true });
     }
     const bank = /^billing:bank:(plan|hours):([1-9]\d{0,12})$/.exec(data);
@@ -232,13 +260,13 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       const hours = Number(bank[2]);
       const order = await billingAction<BillingReply>(env, id, { op: "toman-order", id: newId(), kind, hours });
       const parent = kind === "hours" ? `billing:hours:${hours}` : "billing:plan";
-      if (!order.ok) await menu(order.pending ? tomanPending : labels.needPlan, [[back(parent)]]);
+      if (!order.ok) await menu(order.pending ? "🧾 رسید قبلی ثبت شده" : labels.needPlan, [[back(parent)]]);
       else {
         const number = card.match(/.{4}/g)!.join(" ");
-        const product = kind === "hours" ? `🕒 ${new Intl.NumberFormat("fa").format(hours)} ساعت زیرنویس` : "👑 اشتراک نامحدود ۳۰روزه";
+        const product = kind === "hours" ? `⏱ ${new Intl.NumberFormat("fa").format(hours)} ساعت زیرنویس` : "👑 اشتراک نامحدود ۳۰روزه";
         const confirmation = kind === "hours" ? "زمان زیرنویس به حسابت اضافه می‌شه" : "اشتراکت فعال می‌شه";
-        await menu(`💳 کارت‌به‌کارت\n\n${product}\n💰 مبلغ واریز · ${tomanText(order.amount!)}\n🔢 شماره کارت\n${number}\n\n🧾 بعد از واریز، عکس یا PDF رسید رو همین‌جا بفرست\n⏳ بعد از تأیید، ${confirmation}`,
-          [[{ text: "کپی شماره کارت", copy_text: { text: card } }], [back(`billing:bankback:${order.id}`)]], ["مبلغ واریز", "شماره کارت"]);
+        await menu(`💳 کارت‌به‌کارت\n\n${product}\n💰 مبلغ واریز · ${tomanText(order.amount!)}\n🔢 شماره کارت\n${number}\n\n🧾 بعد از واریز، عکس یا PDF رسید رو همین‌جا بفرست\n⌛ بعد از تأیید، ${confirmation}`,
+          [[{ text: "🔢 کپی شماره کارت", copy_text: { text: card } }], [back(`billing:bankback:${order.id}`)]], ["مبلغ واریز", "شماره کارت"]);
       }
       return Response.json({ ok: true });
     }
@@ -266,7 +294,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       if ((!units && data !== "billing:plan" && entry !== "buy") || hours > MAX_EXTRA_HOURS) return Response.json({ ok: true });
       if (units?.[1] === "hours") {
         const selected = `${new Intl.NumberFormat(language).format(hours)} ${labels.hours}`;
-        await menu(`🕒 ${labels.extra}\n\n${selected}\n${labels.chooseHours}`, [[
+        await menu(`⏱ ${labels.extra}\n\n${selected}\n${labels.chooseHours}`, [[
           { text: "−", callback_data: `billing:hours:${Math.max(1, hours - 1)}` },
           { text: String(hours), callback_data: `billing:hours:${hours}` },
           { text: "+", callback_data: `billing:hours:${Math.min(MAX_EXTRA_HOURS, hours + 1)}` },
@@ -291,7 +319,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
             if (!canBankPay) throw error;
             return undefined;
           });
-          await menu(`${kind === "plan" ? "👑" : "🕒"} ${title}\n\n${description}`, [
+          await menu(`${kind === "plan" ? "👑" : "⏱"} ${title}\n\n${description}`, [
             ...(url ? [[{ text: `⭐ ${labels.pay} · ${order.stars}`, url }]] : []),
             ...(canBankPay
               ? [[{ text: `💳 کارت‌به‌کارت · ${tomanText(PLAN_TOMAN)}`, callback_data: "billing:bank:plan:1" }]] : []),
@@ -323,9 +351,20 @@ export async function reviewTomanReceipt(env: BillingEnv, callback: NonNullable<
     text: decision.ok ? labels[label] : labels.receiptReviewed, show_alert: true });
   await telegram(env, "editMessageReplyMarkup", { chat_id: owner, message_id: callback.message.message_id,
     reply_markup: { inline_keyboard: [] } }).catch(() => {});
-  if (decision.ok) {
+  if (decision.ok || decision.messageIds?.length) {
     const recipient = messages[await userLanguage(env, user)];
-    await telegram(env, "sendMessage", { chat_id: user, text: recipient[label], entities: [paymentHeading(recipient[label])] }).catch(() => {});
+    const final = { chat_id: user, text: recipient[label], entities: [paymentHeading(recipient[label])] };
+    const replaced = await Promise.all((decision.messageIds || []).map(async message_id => {
+      let edited = false;
+      try { await telegram(env, "deleteMessage", { chat_id: user, message_id }); }
+      catch {
+        edited = await telegram(env, "editMessageText", { ...final, message_id }).then(() => true, () => false);
+        if (!edited) return false;
+      }
+      await billingAction(env, user, { op: "toman-notice-cleared", id: match[3], messageId: message_id }).catch(() => {});
+      return edited;
+    }));
+    if (decision.ok && !replaced.some(Boolean)) await telegram(env, "sendMessage", final).catch(() => {});
   }
   return Response.json({ ok: true });
 }

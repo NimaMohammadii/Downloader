@@ -1886,7 +1886,8 @@ async function editSubtitleMenu(env: Env, menu: SubtitleMenu, picker = false): P
   picker = picker && !menu.locked;
   const keyboard: SubtitleButton[][] = picker ? [...(menu.mediaSource ? menu.baseButtons || [] : []), ...subtitleButtons(menu, true)] : menu.mediaSource ? [
     ...(menu.baseButtons || []),
-    [{ text: "دریافت با زیرنویس", callback_data: `msd|${menu.videoId}|${menu.requestMessageId}|${menu.userId}` }], ...subtitleButtons(menu),
+    ...(menu.preference.enabled && !menu.locked ? [[{ text: "دریافت با زیرنویس", callback_data: `msd|${menu.videoId}|${menu.requestMessageId}|${menu.userId}` }]] : []),
+    ...subtitleButtons(menu),
   ] : [
     ...await buildCachedQualityKeyboard(env,menu), ...subtitleButtons(menu),
   ];
@@ -1921,6 +1922,20 @@ async function refreshLockedSubtitleMenu(env: Env, base: Record<string, unknown>
   catch { console.warn("locked subtitle menu refresh failed"); }
 }
 
+async function blockSubtitleWithoutPlan(env: Env, callback: TelegramCallbackQuery, menu: SubtitleMenu,
+  base: Record<string, unknown>): Promise<boolean> {
+  if (!billingEnabled(env)) return false;
+  const account = await billingAction<BillingAccount>(env, menu.userId, { op: "account" });
+  if (account.expires > Date.now()) return false;
+  await safeTelegramCall(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: callback.id,
+    text: "برای فعال‌کردن زیرنویس اول اشتراک بگیر\nبرای خرید /buy رو بزن", show_alert: true });
+  if (!menu.consumed) {
+    const disabled = menu.preference.enabled ? await subtitleMenuRequest(env, { ...base, op: "enable", enabled: false }) : menu;
+    await editSubtitleMenu(env, disabled).catch(() => console.warn("subtitle menu refresh failed"));
+  }
+  return true;
+}
+
 async function handleSubtitleCallback(env: Env, callback: TelegramCallbackQuery): Promise<Response> {
   const match = /^(ytst|ytsl|ytsp)\|([A-Za-z0-9_-]{11})\|(\d+)\|(\d+)\|([a-z0-9]+)$/.exec(callback.data || "");
   const owner = match ? parseQualityCallback(`ytq|${match[2]}|360|${match[3]}|${match[4]}`) : null;
@@ -1941,6 +1956,8 @@ async function handleSubtitleCallback(env: Env, callback: TelegramCallbackQuery)
       await editSubtitleMenu(env, current).catch(() => { console.warn("locked subtitle menu refresh failed"); });
       return Response.json({ ok: true });
     }
+    if ((action === "ytsl" || action === "ytst" && value === "1" || action === "ytsp" && value === "open") &&
+        await blockSubtitleWithoutPlan(env, callback, current, base)) return Response.json({ ok: true });
     let menu = action === "ytsp" ? current : await subtitleMenuRequest(env, { ...base, op: action === "ytst" ? "enable" : "language",
       ...(action === "ytst" ? { enabled: value === "1" } : action === "ytsl" ? { language: value } : {}) });
     if (action === "ytsp" && value === "back" && !menu.preference.language)
@@ -1985,9 +2002,13 @@ async function openDeliveredSubtitles(env: Env, callback: TelegramCallbackQuery)
         mediaSource: pin ? "pinterest" : "instagram", title: pin ? "Pinterest" : "Instagram", mediaRequest,
         baseButtons: (message.reply_markup?.inline_keyboard || []).filter(row => !row.some(b=>/^(mss|msd|ytst|ytsl|ytsp)\|/.test(b.callback_data || ""))),
         qualities: [], audioAvailable: false, preference: { enabled: false }, createdAt: Date.now() } });
+    const base = { userId: owner, chatId: message.chat.id, messageId: message.message_id,
+      videoId: menu.videoId, requestMessageId: menu.requestMessageId };
+    if (!menu.locked && await blockSubtitleWithoutPlan(env, callback, menu, base)) return Response.json({ ok: true });
     await safeTelegramCall(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: callback.id,
       ...(menu.locked ? { text: SUBTITLE_LOCK_NOTICE, show_alert: true } : {}) });
-    await editSubtitleMenu(env, menu);
+    const selected = menu.locked ? menu : await subtitleMenuRequest(env, { ...base, op: "enable", enabled: true });
+    await editSubtitleMenu(env, selected, selected.preference.enabled && !selected.preference.language);
   } catch (error) {
     await safeTelegramCall(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: callback.id, text: subtitleMenuError(error), show_alert: true });
   }
@@ -2005,9 +2026,10 @@ async function handleMediaSubtitleDownload(env: Env, callback: TelegramCallbackQ
   try {
     const menu = await subtitleMenuRequest(env, { ...base, op: "media-get" });
     if (!menu.mediaSource || !menu.mediaJobId || !menu.mediaRequest) throw new Error("SUBTITLE_MENU_EXPIRED");
+    if (menu.locked && !menu.consumed) throw new Error("SUBTITLE_LOCKED");
+    if (await blockSubtitleWithoutPlan(env, callback, menu, base)) return Response.json({ ok: true });
     if (menu.preference.enabled && !menu.preference.language) { await editSubtitleMenu(env, menu, true); return Response.json({ ok: true }); }
     if (menu.preference.enabled && (!env.ELEVEN_API?.trim() || !env.GPT_API?.trim())) throw new Error("SUBTITLE_SETTINGS_UNAVAILABLE");
-    if (menu.locked && !menu.consumed) throw new Error("SUBTITLE_LOCKED");
     if (!menu.preference.enabled) {
       await safeTelegramCall(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: callback.id, text: "اول زیرنویس را فعال کن.", show_alert: true });
       return Response.json({ ok: true });
@@ -2060,6 +2082,7 @@ async function handleQualityCallback(
     try {
       const menu = await subtitleMenuRequest(env, { ...base, op: "get" });
       if (!menu.qualities.includes(parsed.quality)) throw new Error("SUBTITLE_MENU_EXPIRED");
+      if (menu.preference.enabled && await blockSubtitleWithoutPlan(env, callback, menu, base)) return Response.json({ ok: true });
       if (menu.preference.enabled && !menu.preference.language) {
         await safeTelegramCall(env.BOT_TOKEN, "answerCallbackQuery", { callback_query_id: callback.id, text: "اول زبان زیرنویس را انتخاب کن." });
         await editSubtitleMenu(env, menu, true);

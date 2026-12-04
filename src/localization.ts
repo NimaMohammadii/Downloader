@@ -172,7 +172,10 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
           en: ["Plan and allowance", "You get 300 MB of free downloads every day.", "See your remaining data and subtitle time", "Get the Unlimited plan"],
           ru: ["Подписка и лимиты", "Каждый день у тебя есть 300 МБ для бесплатных загрузок.", "Узнай, сколько трафика и времени субтитров осталось", "Подключи безлимит"],
         }[language];
+        const crown = { type: "custom_emoji", offset: welcome.text.length + 2, length: "👑".length,
+          custom_emoji_id: "5431505596316665041" };
         welcome.text += `\n\n👑 ${title}\n${quota}\n/account · ${account}\n/buy · ${buy}`;
+        welcome.entities.push(crown);
         for (const [label, type] of [[title, "bold"], ["/account", "bot_command"], ["/buy", "bot_command"]]) {
           welcome.entities.push({ type, offset: welcome.text.lastIndexOf(label), length: label.length });
         }

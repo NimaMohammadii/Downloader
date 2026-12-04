@@ -13,7 +13,7 @@ export type SubtitleMenu = {
     social?: { platform: "pinterest"; url: string; itemIndex: number } };
   title?: string; qualities: number[]; audioAvailable: boolean;
   sizes?: Record<string, { bytes: number; estimated: boolean }>;
-  preference: SubtitlePreference; createdAt: number; consumed?: boolean; locked?: boolean; selectedPreference?: SubtitlePreference;
+  preference: SubtitlePreference; createdAt: number; perRequest?: true; consumed?: boolean; locked?: boolean; selectedPreference?: SubtitlePreference;
 };
 const ON = '5206607081334906820', OFF = '5210952531676504517';
 export const SUBTITLE_LOCK_EMOJI = '5296369303661067030';
@@ -83,10 +83,10 @@ export async function subtitleSettings(request: Request, storage: Store): Promis
     const access = await subtitleAccess(s, userId);
     if (body.op === 'state') {
       const preference = await s.get<SubtitlePreference>(prefKey) || { enabled: false };
-      return Response.json({ ...access, preference });
+      return Response.json({ ...access, preference: { ...preference, enabled: false } });
     }
     const visible = (menu: SubtitleMenu): SubtitleMenu => ({ ...menu, locked: access.locked,
-      preference: access.locked ? { ...menu.preference, enabled: false } : menu.preference });
+      preference: access.locked || !menu.perRequest ? { ...menu.preference, enabled: false } : menu.preference });
     if (body.op === 'open') {
       const m = body.menu;
       if (!m || m.userId !== userId || m.chatId !== chatId || m.messageId !== messageId ||
@@ -98,7 +98,8 @@ export async function subtitleSettings(request: Request, storage: Store): Promis
       const existing = await s.get<SubtitleMenu>(key);
       if (existing) return Response.json(visible(existing));
       const preference = await s.get<SubtitlePreference>(prefKey) || { enabled: false };
-      const menu: SubtitleMenu = { ...m, preference: validPreference(preference) ? preference : { enabled: false }, createdAt: Date.now() };
+      const menu: SubtitleMenu = { ...m, perRequest: true,
+        preference: { ...(validPreference(preference) ? preference : {}), enabled: false }, createdAt: Date.now() };
       await s.put(key, menu);
       return Response.json(visible(menu));
     }
@@ -131,7 +132,8 @@ export async function subtitleSettings(request: Request, storage: Store): Promis
       menu.preference = { enabled: true, language: body.language };
     } else if (body.op !== 'get' && !(body.op === 'media-get' && menu.mediaSource)) return new Response('Invalid operation', { status: 400 });
     if (body.op !== 'get' && body.op !== 'media-get') {
-      await s.put(prefKey, menu.preference);
+      menu.perRequest = true;
+      if (body.op === 'language') await s.put(prefKey, { enabled: false, language: menu.preference.language });
       await s.put(key, menu);
     }
     return Response.json(visible(menu));
@@ -150,7 +152,7 @@ export async function subtitleState(env: { ADMIN_STATS?: { getByName(name: strin
 
 export async function subtitleEntry(env: Parameters<typeof subtitleState>[0], userId: number, chatId: number, callback_data: string): Promise<SubtitleButton[]> {
   const state = await subtitleState(env, userId, chatId).catch(() => null);
-  return [{ text: "زیرنویس", icon_custom_emoji_id: state?.locked ? SUBTITLE_LOCK_EMOJI : state?.preference.enabled ? ON : OFF, callback_data }];
+  return [{ text: state?.locked ? "زیرنویس: قفل" : "زیرنویس: غیرفعال", icon_custom_emoji_id: state?.locked ? SUBTITLE_LOCK_EMOJI : OFF, callback_data }];
 }
 
 export async function instagramSubtitleEntry(env: Parameters<typeof subtitleState>[0] & { BOT_TOKEN: string }, userId: number, chatId: number, kind: 'p' | 's', id: string, index: number): Promise<SubtitleButton[]> {
