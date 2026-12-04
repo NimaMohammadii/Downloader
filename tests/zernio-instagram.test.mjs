@@ -54,7 +54,7 @@ function fixture() {
     if (path === '/api/v1/webhooks/settings') return Response.json({ webhooks: [{ _id: 'b'.repeat(24), url: 'https://other.invalid/webhook' }] });
     if (path.startsWith(`/api/v1/accounts/${accountId}/follow-status/`)) {
       assert.match(url.searchParams.get('refresh'), /^(true|false)$/);
-      return Response.json({ isFollower: follows, username: 'test.account' });
+      return Response.json({ isFollower: typeof follows === 'function' ? follows(path.split('/').at(-1)) : follows, username: 'test.account' });
     }
     if (path.endsWith('/getMe')) return Response.json({ result: { username: 'FixtureBot' } });
     if (path.endsWith('/attachments/0')) {
@@ -90,7 +90,7 @@ function fixture() {
   };
   const pair = (token, chatId, from = chatId) =>
     instagramDmStart(env, { chat: { id: chatId }, from: { id: from }, message_id: 17, text: '/start igdm_' + token }, queue);
-  return { env, requests, values, sent, queued, event, receive, pair, activate: () => values.set('connection', connection),
+  return { env, requests, values, db, sent, queued, event, receive, pair, activate: () => values.set('connection', connection),
     followStatus: value => { follows = value; },
     failReply: () => { failReply = true; }, close() { globalThis.fetch = originalFetch; db.close(); } };
 }
@@ -142,6 +142,8 @@ test('switch and disconnect require a private, explicitly authorized change and 
     await f.pair(old, chatId);
     await f.receive(f.event('new-delivery', 8193));
     assert.deepEqual(f.queued.map(([dm]) => dm.messageId), ['first', 'old-remains', 'second', 'new-delivery']);
+    const switched = await instagramDmPanel(f.env, 'admin:igdm:stats', 41, 41);
+    assert.match(switched.text, /فعال‌سازی با فالو تأییدشده تا امروز · ۱ نفر/);
     await menu('disconnect', 222);
     await f.receive(f.event('still-connected', 8193));
     assert.equal(f.queued.at(-1)[0].messageId, 'still-connected');
@@ -153,6 +155,40 @@ test('switch and disconnect require a private, explicitly authorized change and 
     await f.receive(f.event('new-stopped', 8193));
     assert.equal(f.queued.at(-1)[0].messageId, 'still-connected');
     assert.match((await instagramDmDeliveryGate(f.env, chatId, f.queued.at(-1)[0])).text, /وصل نیست/);
+    const disconnected = await instagramDmPanel(f.env, 'admin:igdm:stats', 41, 41);
+    assert.match(disconnected.text, /فعال‌سازی با فالو تأییدشده تا امروز · ۱ نفر/);
+    assert.match(disconnected.text, /از همین کاربران، هنوز متصل به تلگرام · ۰ نفر/);
+  } finally { f.close(); }
+});
+
+test('admin activation stats backfill old links in batches and count only explicit follow confirmations once', async () => {
+  const f = fixture();
+  try {
+    f.activate();
+    await f.receive(f.event('unclaimed-token', 7));
+    const add = f.db.prepare('INSERT INTO ig_dm_pair(account,sender,expires,chat) VALUES(?,?,0,?)');
+    for (const [sender, chat] of [[11, 80], [12, 80], [13, 81], [14, 82], [15, 83], [16, 84]])
+      add.run(accountId, String(sender), chat);
+    add.run('e'.repeat(24), 'foreign-account', 85);
+    f.followStatus(sender => ['11', '12', '16'].includes(sender) ? true : sender === '13' ? false : null);
+    const checkedSenders = () => f.requests.filter(r => r.path.includes('/follow-status/')).map(r => r.path.split('/').at(-1));
+    await instagramDmPanel(f.env, 'admin:igdm:stats', 42, 42);
+    await instagramDmPanel(f.env, 'admin:igdm:stats', -100, 41);
+    assert.deepEqual(checkedSenders(), []);
+    const first = await instagramDmPanel(f.env, 'admin:igdm:stats', 41, 41);
+    assert.match(first.text, /فعال‌سازی با فالو تأییدشده تا امروز · ۱ نفر/);
+    assert.match(first.text, /متصل به تلگرام، بدون تأیید ثبت‌شده · ۴ نفر/);
+    assert.deepEqual(checkedSenders(), ['11', '12', '13', '14', '15']);
+    const next = first.reply_markup.inline_keyboard[0][0].callback_data;
+    assert.match(next, /^admin:igdm:stats:\d+$/);
+    const second = await instagramDmPanel(f.env, next, 41, 41);
+    assert.match(second.text, /فعال‌سازی با فالو تأییدشده تا امروز · ۲ نفر/);
+    assert.match(second.text, /متصل به تلگرام، بدون تأیید ثبت‌شده · ۳ نفر/);
+    assert.equal(checkedSenders().at(-1), '16');
+
+    f.followStatus(true);
+    await instagramDmDeliveryGate(f.env, 81, { ...f.event('new-dm', 13).message, accountId, senderId: '13' });
+    assert.ok(f.db.prepare('SELECT chat FROM ig_dm_verified_activation WHERE chat = 81').get());
   } finally { f.close(); }
 });
 

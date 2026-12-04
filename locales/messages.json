@@ -5323,6 +5323,57 @@
     ]
   },
   {
+    "fa": "👥 آمار فعال‌سازی",
+    "en": "👥 Activation stats",
+    "ru": "👥 Статистика подключений"
+  },
+  {
+    "fa": "👥 آمار فعال‌سازی دانلود از دایرکت @{0}",
+    "en": "👥 Direct download activation stats for @{0}",
+    "ru": "👥 Статистика подключений к скачиванию из Direct @{0}",
+    "preserve": [0]
+  },
+  {
+    "fa": "فعال‌سازی با فالو تأییدشده تا امروز · {0} نفر",
+    "en": "Total users who activated and had their follow verified · {0}",
+    "ru": "Всего пользователей, подключивших загрузки и подтвердивших подписку · {0}"
+  },
+  {
+    "fa": "از همین کاربران، هنوز متصل به تلگرام · {0} نفر",
+    "en": "Of those users, still linked to Telegram · {0}",
+    "ru": "Из них всё ещё привязаны к Telegram · {0}"
+  },
+  {
+    "fa": "متصل به تلگرام، بدون تأیید ثبت‌شده · {0} نفر",
+    "en": "Linked to Telegram without a recorded follow verification · {0}",
+    "ru": "Привязаны к Telegram без подтверждения подписки · {0}"
+  },
+  {
+    "fa": "هر حساب تلگرام یک بار شمرده می‌شود. عدد اول تجمعی است و قطع اتصال آن را کم نمی‌کند.",
+    "en": "Each Telegram account counts once. The first number is an all-time total and includes users who later disconnected.",
+    "ru": "Каждый аккаунт Telegram учитывается один раз. Первое число включает всех пользователей, в том числе тех, кто позже отключился."
+  },
+  {
+    "fa": "اتصال‌های قبلی فقط پس از تأیید فالو در عدد اول می‌آیند.",
+    "en": "Existing links count toward the all-time total once the follow is verified.",
+    "ru": "Подключённые ранее аккаунты попадают в общий итог после подтверждения подписки."
+  },
+  {
+    "fa": "ادامهٔ بررسی اتصال‌های قبلی",
+    "en": "Continue checking existing links",
+    "ru": "Продолжить проверку подключений"
+  },
+  {
+    "fa": "هنوز اتصال دانلود دایرکت راه‌اندازی نشده است.",
+    "en": "Direct downloads have not been set up yet.",
+    "ru": "Скачивание из Direct ещё не настроено."
+  },
+  {
+    "fa": "اتصال پیج تغییر کرد. آمار را دوباره باز کن.",
+    "en": "The connected Instagram account changed. Open the stats again.",
+    "ru": "Подключённый аккаунт Instagram изменился. Открой статистику заново."
+  },
+  {
     "fa": "بررسی اتصال اینستاگرام",
     "en": "Check Instagram connection",
     "ru": "Проверить подключение Instagram"

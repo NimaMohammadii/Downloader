@@ -26,7 +26,10 @@ export type InstagramDm = {
   attachments: { index: number; kind: "photo" | "video" | "unknown" }[];
 };
 type Pairing = { chatId?: number; token?: string; accountId?: string; senderId?: string; items?: InstagramDm[]; reply?: boolean;
-  linked?: boolean; changing?: boolean; changeRequired?: boolean; replaced?: boolean };
+  linked?: boolean; recorded?: boolean; changing?: boolean; changeRequired?: boolean; replaced?: boolean };
+type ActivationStats = { confirmed: number; connected: number; unconfirmed: number };
+type ActivationLink = { sender: string; chat: number; cursor: number };
+const ACTIVATION_BATCH = 5;
 export type InstagramDmEnv = Partial<AdminStatsEnv> & { BOT_TOKEN: string; ZERNIO_API?: string; WEBHOOK_SECRET?: string; MEMBERSHIP_CHANNEL?: string };
 type QueueDm = (dm: InstagramDm, chatId: number, replyTo?: number) => Promise<void>;
 type Media = { kind: "photo" | "video"; url: string; width: number; height: number; size: number | null };
@@ -42,7 +45,7 @@ async function store<T>(env: InstagramDmEnv, action: string, value: object = {})
 // A dedicated instance of the existing SQLite Durable Object handles OAuth and pairing.
 export async function instagramDmStore(request: Request, storage: DurableObjectStorage): Promise<Response> {
   const input = await request.json() as { action: string; connection?: Connection; dm?: InstagramDm;
-    token?: string; chatId?: number; requiresChange?: boolean };
+    token?: string; chatId?: number; requiresChange?: boolean; accountId?: string; after?: number; links?: ActivationLink[] };
   const now = Date.now();
   if (input.action === "connection") return Response.json(await storage.get<Connection>("connection") ?? null);
   if (input.action === "use-existing" && input.connection) {
@@ -61,13 +64,39 @@ export async function instagramDmStore(request: Request, storage: DurableObjectS
   sql.exec("CREATE INDEX IF NOT EXISTS ig_dm_pending_expiry ON ig_dm_pending(expires)");
   sql.exec("CREATE INDEX IF NOT EXISTS ig_dm_pair_chat ON ig_dm_pair(chat)");
   sql.exec("CREATE TABLE IF NOT EXISTS ig_dm_change (chat INTEGER PRIMARY KEY, expires INTEGER NOT NULL)");
+  sql.exec("CREATE TABLE IF NOT EXISTS ig_dm_verified_activation (chat INTEGER PRIMARY KEY)");
   const active = await storage.get<Connection>("connection");
-  return Response.json(storage.transactionSync((): Pairing => {
+  return Response.json(storage.transactionSync(() => {
+    if (input.action === "activation-stats" || input.action === "activation-candidates" || input.action === "activation-verify") {
+      if (!active || active.accountId !== input.accountId) return null;
+      if (input.action === "activation-candidates") return sql.exec<ActivationLink>(
+        `SELECT p.sender,p.chat,p.rowid AS cursor FROM ig_dm_pair p
+         LEFT JOIN ig_dm_verified_activation a ON a.chat=p.chat
+         WHERE p.account=? AND p.chat>0 AND a.chat IS NULL AND p.rowid>? ORDER BY p.rowid LIMIT ?`,
+        active.accountId, input.after ?? 0, ACTIVATION_BATCH + 1).toArray();
+      if (input.action === "activation-verify") {
+        for (const link of input.links ?? []) {
+          sql.exec(`INSERT OR IGNORE INTO ig_dm_verified_activation(chat)
+            SELECT chat FROM ig_dm_pair WHERE account=? AND sender=? AND chat=?`, active.accountId, link.sender, link.chat);
+        }
+        return { ok: true };
+      }
+      return sql.exec<ActivationStats>(
+        `SELECT (SELECT COUNT(*) FROM ig_dm_verified_activation) AS confirmed,
+          COUNT(DISTINCT CASE WHEN a.chat IS NOT NULL THEN p.chat END) AS connected,
+          COUNT(DISTINCT CASE WHEN a.chat IS NULL THEN p.chat END) AS unconfirmed
+         FROM ig_dm_pair p LEFT JOIN ig_dm_verified_activation a ON a.chat=p.chat
+         WHERE p.account=? AND p.chat>0`, active.accountId).toArray()[0];
+    }
     sql.exec("DELETE FROM ig_dm_pending WHERE expires <= ?", now);
     const chat = input.chatId;
     if (chat && ["status", "change", "cancel-change", "disconnect", "linked"].includes(input.action)) {
-      if (input.action === "linked") return { linked: Boolean(active && input.dm?.accountId === active.accountId &&
-        sql.exec("SELECT 1 FROM ig_dm_pair WHERE account = ? AND sender = ? AND chat = ?", active.accountId, input.dm.senderId, chat).toArray().length) };
+      if (input.action === "linked") {
+        const row = active && input.dm?.accountId === active.accountId && sql.exec<{ recorded: number }>(
+          `SELECT a.chat IS NOT NULL AS recorded FROM ig_dm_pair p LEFT JOIN ig_dm_verified_activation a ON a.chat=p.chat
+           WHERE p.account=? AND p.sender=? AND p.chat=?`, active.accountId, input.dm.senderId, chat).toArray()[0];
+        return { linked: Boolean(row), recorded: Boolean(row && row.recorded) };
+      }
       if (input.action === "disconnect") {
         removeLinks(chat);
         sql.exec("DELETE FROM ig_dm_change WHERE chat = ?", chat);
@@ -97,6 +126,8 @@ export async function instagramDmStore(request: Request, storage: DurableObjectS
       if (replacing) removeLinks(chat);
       if (row.chat === null) sql.exec("DELETE FROM ig_dm_change WHERE chat = ?", chat);
       sql.exec("UPDATE ig_dm_pair SET chat = ? WHERE account = ? AND sender = ?", chat, row.account, row.sender);
+      // The private Start handler only commits a pairing after a successful follow check.
+      sql.exec("INSERT OR IGNORE INTO ig_dm_verified_activation(chat) VALUES (?)", chat);
       const items = sql.exec<{ dm: string }>("SELECT dm FROM ig_dm_pending WHERE account = ? AND sender = ? ORDER BY rowid",
         row.account, row.sender).toArray().map(row => JSON.parse(row.dm) as InstagramDm);
       return { chatId: chat, items, replaced: replacing };
@@ -189,19 +220,51 @@ async function verified(env: InstagramDmEnv, signature: string, body: ArrayBuffe
 }
 
 export async function instagramDmPanel(env: InstagramDmEnv, data: string, chatId: number, adminId: number) {
-  if (data !== "admin:igdm" && data !== "admin:igdm:connect") return null;
+  const statistics = /^admin:igdm:stats(?::(\d{1,15}))?$/.exec(data);
+  if (data !== "admin:igdm" && data !== "admin:igdm:connect" && !statistics) return null;
   const back = [{ text: "بازگشت", callback_data: "admin:stats" }];
-  const panel = (text: string, buttons: { text: string; url?: string; callback_data?: string }[] = []) => ({
-    text, reply_markup: { inline_keyboard: buttons.length ? [buttons, back] : [back] },
+  const panel = (text: string, buttons: { text: string; url?: string; callback_data?: string }[] = [],
+    bottom = back) => ({
+    text, reply_markup: { inline_keyboard: [...buttons.map(button => [button]), bottom] },
   });
   if (!isAdmin(env, adminId) || chatId !== adminId) return panel("اتصال اینستاگرام را در چت خصوصی ربات باز کن.");
   if (!env.ZERNIO_API?.trim()) return panel("کلید API زرنیو برای دانلود از دایرکت تنظیم نشده است.");
   if (!env.WEBHOOK_SECRET) return panel("برای اتصال اینستاگرام، کلید خصوصی وب‌هوک تلگرام باید فعال باشد.");
 
   const connection = await store<Connection | null>(env, "connection");
+  if (statistics) {
+    const returnToInstagram = [{ text: "بازگشت", callback_data: "admin:igdm" }];
+    if (!connection) return panel("هنوز اتصال دانلود دایرکت راه‌اندازی نشده است.", [], returnToInstagram);
+    const accountId = connection.accountId;
+    const after = Number(statistics[1] ?? 0);
+    const candidates = await store<ActivationLink[] | null>(env, "activation-candidates", { accountId, after });
+    const batch = candidates?.slice(0, ACTIVATION_BATCH) ?? [];
+    const results = await Promise.all(batch.map(link => instagramProfile(env, accountId, link.sender)));
+    const links = batch.filter((_, index) => results[index].follows === true);
+    if (links.length) await store(env, "activation-verify", { accountId, links });
+    const counts = await store<ActivationStats | null>(env, "activation-stats", { accountId });
+    if (!counts) return panel("اتصال پیج تغییر کرد. آمار را دوباره باز کن.", [], returnToInstagram);
+    const format = new Intl.NumberFormat(currentLanguage());
+    const text = [
+      `👥 آمار فعال‌سازی دانلود از دایرکت @${connection.username}`,
+      "",
+      `فعال‌سازی با فالو تأییدشده تا امروز · ${format.format(counts.confirmed)} نفر`,
+      `از همین کاربران، هنوز متصل به تلگرام · ${format.format(counts.connected)} نفر`,
+      `متصل به تلگرام، بدون تأیید ثبت‌شده · ${format.format(counts.unconfirmed)} نفر`,
+      "",
+      "هر حساب تلگرام یک بار شمرده می‌شود. عدد اول تجمعی است و قطع اتصال آن را کم نمی‌کند.",
+      ...(counts.unconfirmed ? ["اتصال‌های قبلی فقط پس از تأیید فالو در عدد اول می‌آیند."] : []),
+    ].join("\n");
+    const next = candidates && candidates.length > batch.length ? batch.at(-1)?.cursor : undefined;
+    return panel(text, [{
+      text: next ? "ادامهٔ بررسی اتصال‌های قبلی" : "🔄 بروزرسانی آمار",
+      callback_data: next ? `admin:igdm:stats:${next}` : "admin:igdm:stats",
+    }], returnToInstagram);
+  }
   if (data === "admin:igdm" && connection) return panel(
     `دانلود از دایرکت برای @${connection.username} فعال است.`,
-    [{ text: "بررسی اتصال اینستاگرام", callback_data: "admin:igdm:connect" }],
+    [{ text: "👥 آمار فعال‌سازی", callback_data: "admin:igdm:stats" },
+      { text: "بررسی اتصال اینستاگرام", callback_data: "admin:igdm:connect" }],
   );
   const accounts = await json<{ accounts: SocialAccount[] }>(await api(env, "/accounts?platform=instagram"));
   const matches = accounts.accounts.filter(account => account.platform === "instagram" && account.username?.toLowerCase() === TARGET_USERNAME);
@@ -443,6 +506,8 @@ export async function instagramDmDeliveryGate(env: InstagramDmEnv, userId: numbe
       [followButton]).catch(() => console.warn("Instagram DM follow prompt unavailable"));
     return followPrompt(follows);
   }
+  if (!link.recorded) await store(env, "activation-verify", { accountId: dm.accountId, links: [{ sender: dm.senderId, chat: userId }] })
+    .catch(() => console.warn("Instagram DM activation recording unavailable"));
   return instagramDmMembershipPrompt(env, userId);
 }
 
