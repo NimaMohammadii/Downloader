@@ -78,8 +78,8 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
   const click = (data, user = 42) => handleBillingUpdate(f.env, { callback_query: {
     id: 'click', from: { id: user }, data, message: { message_id: 8, chat: { id: user } },
   } }, 900);
-  const submit = (user = 42) => handleBillingUpdate(f.env, { message: { from: { id: user }, chat: { id: user },
-    photo: [{ file_id: 'photo-id', file_unique_id: 'stable-id' }] } }, 900);
+  const submit = (user = 42, uniqueId = 'stable-id') => handleBillingUpdate(f.env, { message: { from: { id: user }, chat: { id: user },
+    photo: [{ file_id: 'photo-id', file_unique_id: uniqueId }] } }, 900);
   try {
     setFixtureLanguage('en');
     await command();
@@ -93,28 +93,47 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
     assert.equal(sent.at(-1).method, 'editMessageText');
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].copy_text.text, f.env.TOMAN_CARD_NUMBER);
     assert.match(sent.at(-1).body.text, /۱۸۰٬۰۰۰ تومان/);
+    assert.match(sent.at(-1).body.text, /بعد از تأیید، اشتراکت فعال می‌شه/);
+    assert.doesNotMatch(sent.at(-1).body.text, /ادمین|\./);
+    const bankMenu = sent.at(-1).body;
+    assert.deepEqual(bankMenu.entities.map(entity => bankMenu.text.slice(entity.offset, entity.offset + entity.length)),
+      ['💳 کارت‌به‌کارت', 'مبلغ واریز', 'شماره کارت']);
     await submit();
     assert.match(sent.at(-1).body.text, /دوباره بفرست/);
     await submit();
-    assert.match(sent.at(-1).body.text, /منتظر بررسیه/);
+    assert.match(sent.at(-1).body.text, /منتظر تأییده/);
+    assert.doesNotMatch(sent.at(-1).body.text, /ادمین|\./);
     const review = sent.findLast(call => call.method === 'sendPhoto');
     assert.equal(review.body.chat_id, 900);
     assert.equal(review.body.photo, 'photo-id');
     const [approve] = review.body.reply_markup.inline_keyboard[0];
     assert.equal((await f.action({ op: 'account' })).seconds, 0);
-    const decide = id => reviewTomanReceipt(f.env, { id: 'check', from: { id }, data: approve.callback_data,
+    const decide = (id, data = approve.callback_data) => reviewTomanReceipt(f.env, { id: 'check', from: { id }, data,
       message: { message_id: 7, chat: { id } } }, 900);
     await decide(901);
     assert.equal((await f.action({ op: 'account' })).seconds, 0);
     await decide(900);
     await decide(900);
     assert.equal((await f.action({ op: 'account' })).seconds, 3600);
-    await click('billing:bank:hours:2');
+    await click('billing:hours:1');
+    const plus = sent.at(-1).body.reply_markup.inline_keyboard[0][2];
+    await click(plus.callback_data);
+    const buttons = sent.at(-1).body.reply_markup.inline_keyboard.flat();
+    const bankHours = buttons.find(button => button.callback_data === 'billing:bank:hours:2');
+    assert.match(bankHours.text, /۲۶۵٬۰۰۰ تومان/);
+    assert.ok(buttons.some(button => button.callback_data === 'billing:add:2'));
+    await click(bankHours.callback_data);
     assert.match(sent.at(-1).body.text, /۲۶۵٬۰۰۰ تومان/);
+    assert.match(sent.at(-1).body.text, /بعد از تأیید، زمان زیرنویس به حسابت اضافه می‌شه/);
+    await submit(42, 'new-subtitle-receipt');
+    assert.equal((await f.action({ op: 'account' })).seconds, 3600);
+    const subtitleApproval = sent.findLast(call => call.method === 'sendPhoto').body.reply_markup.inline_keyboard[0][0];
+    await decide(900, subtitleApproval.callback_data);
+    assert.equal((await f.action({ op: 'account' })).seconds, 10_800);
     await click('billing:bank:plan:1', 43);
     await submit(43);
     assert.match(sent.at(-1).body.text, /قبلاً ثبت شده/);
-    assert.equal(sent.filter(call => call.method === 'sendPhoto').length, 2);
+    assert.equal(sent.filter(call => call.method === 'sendPhoto').length, 3);
   } finally { setFixtureLanguage('fa'); globalThis.fetch = fetch; f.close(); }
 });
 
@@ -135,19 +154,19 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
   try {
     await click('billing:plan');
     const plan = sent.findLast(call => call.method === 'createInvoiceLink').body;
-    assert.equal(plan.prices[0].amount, 47);
+    assert.equal(plan.prices[0].amount, 50);
     assert.equal(sent.at(-1).method, 'editMessageText');
     assert.equal(sent.at(-1).body.message_id, 6);
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/$test');
-    const terms = { currency: 'XTR', total_amount: 47, invoice_payload: plan.payload };
+    const terms = { currency: 'XTR', total_amount: 50, invoice_payload: plan.payload };
     const checkout = (from, total_amount) => handleBillingUpdate(f.env, {
       pre_checkout_query: { ...terms, id: 'pre', from: { id: from }, total_amount },
     }, 900);
-    await checkout(43, 47);
-    assert.equal(sent.at(-1).body.ok, false);
-    await checkout(42, 46);
+    await checkout(43, 50);
     assert.equal(sent.at(-1).body.ok, false);
     await checkout(42, 47);
+    assert.equal(sent.at(-1).body.ok, false);
+    await checkout(42, 50);
     assert.equal(sent.at(-1).body.ok, true);
     assert.equal(await payment(terms, 43, 'other-charge'), null);
     await payment(terms, 42, 'plan-charge');
@@ -171,6 +190,12 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
     assert.equal((await f.action({ op: 'use', id: key(4) })).changed, false);
     await f.action({ op: 'refund', id: extra.payload.split(':').at(-1), charge: 'extra-charge', stars: 70 });
     assert.equal((await f.action({ op: 'account' })).seconds, 3_479);
+    await f.action({ op: 'account' }, 43);
+    f.dbs.get('billing:43').prepare("INSERT INTO billing_purchases(id,kind,hours,stars,created) VALUES (?,'plan',1,47,?)")
+      .run(key(47), Date.now());
+    const oldInvoice = { currency: 'XTR', total_amount: 47, invoice_payload: 'bd1:43:' + key(47) };
+    await payment(oldInvoice, 43, 'old-price-charge');
+    assert.equal((await f.action({ op: 'account' }, 43)).seconds, 3600);
   } finally { globalThis.fetch = fetch; f.close(); }
 });
 

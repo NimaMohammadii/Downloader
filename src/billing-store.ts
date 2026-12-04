@@ -1,5 +1,5 @@
 export const DAILY_DOWNLOAD_BYTES = 300_000_000;
-export const PLAN_STARS = 47;
+export const PLAN_STARS = 50;
 export const SUBTITLE_HOUR_STARS = 35;
 export const PLAN_TOMAN = 180_000;
 export const SUBTITLE_HOUR_TOMAN = 132_500;

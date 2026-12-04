@@ -1,5 +1,6 @@
 import { currentLanguage, userLanguage, type Language } from "./localization";
-import { DAILY_DOWNLOAD_BYTES, MAX_EXTRA_HOURS, MAX_TOMAN_HOURS, PLAN_STARS, SUBTITLE_HOUR_STARS, type BillingAccount } from "./billing-store";
+import { DAILY_DOWNLOAD_BYTES, MAX_EXTRA_HOURS, MAX_TOMAN_HOURS, PLAN_STARS, PLAN_TOMAN,
+  SUBTITLE_HOUR_STARS, SUBTITLE_HOUR_TOMAN, type BillingAccount } from "./billing-store";
 
 type BillingEnv = { BILLING_ENABLED?: string; TOMAN_CARD_NUMBER?: string; BOT_TOKEN: string; ADMIN_STATS?: {
   getByName(name: string): { fetch(input: string, init?: RequestInit): Promise<Response> };
@@ -20,68 +21,71 @@ const messages = {
   fa: {
     pro: "اشتراک نامحدود", subtitle: "زمان زیرنویسی که برات مونده", left: "حجم رایگان باقی‌مونده",
     account: "حساب من", back: "‹ برگشت", unlimited: "حجم دانلودت نامحدوده", mb: "مگ",
-    buy: "اشتراک نامحدود بگیر", extra: "زمان زیرنویس اضافه کن", pay: "پرداخت",
-    support: "کمک برای پرداخت", paid: "✅ پرداختت انجام شد و خریدت رو ثبت کردم.",
-    stale: "این پرداخت دیگه معتبر نیست. یه پرداخت تازه شروع کن.",
-    down: "یه مشکلی پیش اومد. چند لحظه دیگه دوباره امتحان کن.",
-    quota: "روزی ۳۰۰ مگ دانلود رایگان داری. این فایل توی حجم باقی‌مونده جا نمی‌شه. می‌تونی فایل کم‌حجم‌تر بگیری یا اشتراک نامحدود فعال کنی.",
-    exhausted: "حجم رایگان امروزت تموم شد. اگه می‌خوای همین حالا به دانلود ادامه بدی، می‌تونی اشتراک نامحدود بگیری.",
-    privateBuy: "برای خرید، توی چت خصوصی ربات /buy رو بفرست.",
-    adult: "برای دانلود از Pornhub می‌تونی اشتراک نامحدود بگیری.",
-    needPlan: "اگه می‌خوای روی ویدیو زیرنویس بذاری، اول اشتراک رو فعال کن.",
-    noTime: "زمان زیرنویست برای این ویدیو کمه. از دکمهٔ پایین می‌تونی زمان اضافه بگیری.",
-    planDesc: "تا ۳۰ روز بدون سقف حجمی روزانه دانلود کن. دانلود از Pornhub و یک ساعت زیرنویس هوش مصنوعی هم همراه اشتراکته.",
-    extraDesc: "با + و − تعداد ساعت‌ها رو انتخاب کن. این زمان با اشتراک فعال قابل استفاده‌ست.",
-    hours: "ساعت زیرنویس", forwarded: "پیامت رو برای پشتیبانی فرستادم.",
-    help: "اگه پرداختت مشکلی داشت، /paysupport رو با توضیحت توی یه پیام بفرست.",
-    receiptApproved: "✅ رسیدت تأیید شد و خریدت رو فعال کردم.",
-    receiptRejected: "رسیدت تأیید نشد. اگه پول رو واریز کردی، از /paysupport پیگیری کن.",
-    receiptReviewed: "این رسید قبلاً بررسی شده.",
-    receiptOwner: "فقط ادمین اصلی می‌تونه رسید رو بررسی کنه.",
+    buy: "اشتراک نامحدود بگیر", extra: "زمان زیرنویس اضافه کن", pay: "پرداخت با استارز",
+    support: "کمک برای پرداخت", paid: "✅ پرداختت انجام شد و خریدت رو ثبت کردم",
+    stale: "این پرداخت دیگه معتبر نیست\nیه پرداخت تازه شروع کن",
+    down: "یه مشکلی پیش اومد\nچند لحظه دیگه دوباره امتحان کن",
+    quota: "روزی ۳۰۰ مگ دانلود رایگان داری\nاین فایل توی حجم باقی‌مونده جا نمی‌شه\nمی‌تونی فایل کم‌حجم‌تر بگیری یا اشتراک نامحدود فعال کنی",
+    exhausted: "حجم رایگان امروزت تموم شد\nاگه می‌خوای همین حالا به دانلود ادامه بدی، می‌تونی اشتراک نامحدود بگیری",
+    privateBuy: "برای خرید، توی چت خصوصی ربات /buy رو بفرست",
+    adult: "برای دانلود از Pornhub می‌تونی اشتراک نامحدود بگیری",
+    needPlan: "اگه می‌خوای روی ویدیو زیرنویس بذاری، اول اشتراک رو فعال کن",
+    noTime: "زمان زیرنویست برای این ویدیو کمه\nاز دکمهٔ پایین می‌تونی زمان اضافه بگیری",
+    planDesc: "۳۰ روز دانلود بدون سقف حجمی روزانه\nدانلود از Pornhub\n۱ ساعت زیرنویس هوش مصنوعی",
+    chooseHours: "با + و − تعداد ساعت‌ها رو انتخاب کن",
+    extraDesc: "زمان زیرنویست با اشتراک فعال قابل استفاده‌ست",
+    hours: "ساعت زیرنویس", forwarded: "پیامت رو برای پشتیبانی فرستادم",
+    help: "اگه پرداختت مشکلی داشت، /paysupport رو با توضیحت توی یه پیام بفرست",
+    receiptApproved: "✅ رسیدت تأیید شد و خریدت رو فعال کردم",
+    receiptRejected: "رسیدت تأیید نشد\nاگه پول رو واریز کردی، از /paysupport پیگیری کن",
+    receiptReviewed: "این رسید قبلاً بررسی شده",
+    receiptOwner: "فقط ادمین اصلی می‌تونه رسید رو بررسی کنه",
   },
   en: {
     pro: "Unlimited plan", subtitle: "Subtitle time you’ve got left", left: "Free data left",
     account: "My account", back: "‹ Back", unlimited: "Your downloads are unlimited", mb: "MB",
-    buy: "Get unlimited", extra: "Add subtitle time", pay: "Pay",
-    support: "Payment help", paid: "✅ Payment went through. I’ve recorded your purchase.",
-    stale: "This payment link has expired. Start a fresh payment.",
-    down: "Something went wrong. Give it another try in a moment.",
-    quota: "You get 300 MB free every day. This file won’t fit in what’s left. Pick a smaller file or get Unlimited.",
-    exhausted: "You’ve used up today’s free data. Get Unlimited if you’d like to keep downloading right now.",
-    privateBuy: "To subscribe, send /buy in a private chat with the bot.",
-    adult: "You can download from Pornhub with the Unlimited plan.",
-    needPlan: "Get a subscription first to add AI subtitles to your videos.",
-    noTime: "You’re a little short on subtitle time for this video. Tap below to add more.",
-    planDesc: "Download for 30 days with no daily data limit. Pornhub downloads and one hour of AI subtitles are included.",
-    extraDesc: "Use + and − to pick how many hours you want. You can use them with an active subscription.",
-    hours: "subtitle hours", forwarded: "I sent your message to support.",
-    help: "Need a hand with a payment? Send /paysupport and tell us what happened in the same message.",
-    receiptApproved: "✅ Your receipt was approved and your purchase is active.",
-    receiptRejected: "Your receipt wasn’t approved. If you sent the transfer, reach out with /paysupport.",
-    receiptReviewed: "This receipt has already been checked.",
-    receiptOwner: "Only the bot owner can check receipts.",
+    buy: "Get unlimited", extra: "Add subtitle time", pay: "Pay with Stars",
+    support: "Payment help", paid: "✅ Payment went through\nI’ve recorded your purchase",
+    stale: "This payment link has expired\nStart a fresh payment",
+    down: "Something went wrong\nGive it another try in a moment",
+    quota: "You get 300 MB free every day\nThis file won’t fit in what’s left\nPick a smaller file or get Unlimited",
+    exhausted: "You’ve used up today’s free data\nGet Unlimited if you’d like to keep downloading right now",
+    privateBuy: "To subscribe, send /buy in a private chat with the bot",
+    adult: "You can download from Pornhub with the Unlimited plan",
+    needPlan: "Get a subscription first to add AI subtitles to your videos",
+    noTime: "You’re a little short on subtitle time for this video\nTap below to add more",
+    planDesc: "30 days of downloads with no daily data limit\nPornhub downloads\n1 hour of AI subtitles",
+    chooseHours: "Use + and − to pick how many hours you want",
+    extraDesc: "Use your subtitle time with an active subscription",
+    hours: "subtitle hours", forwarded: "I sent your message to support",
+    help: "Need a hand with a payment? Send /paysupport and tell us what happened in the same message",
+    receiptApproved: "✅ Your receipt was approved and your purchase is active",
+    receiptRejected: "Your receipt wasn’t approved\nIf you sent the transfer, reach out with /paysupport",
+    receiptReviewed: "This receipt has already been checked",
+    receiptOwner: "Only the bot owner can check receipts",
   },
   ru: {
     pro: "Безлимит", subtitle: "Осталось времени для субтитров", left: "Осталось бесплатного трафика",
     account: "Мой аккаунт", back: "‹ Назад", unlimited: "Скачивай без лимита", mb: "МБ",
-    buy: "Подключить безлимит", extra: "Добавить время для субтитров", pay: "Оплатить",
-    support: "Помощь с оплатой", paid: "✅ Оплата прошла. Покупка записана.",
-    stale: "Срок оплаты истёк. Попробуй начать оплату заново.",
-    down: "Что-то пошло не так. Попробуй ещё раз чуть позже.",
-    quota: "Каждый день у тебя есть 300 МБ бесплатно. Этот файл не помещается в остаток. Выбери файл поменьше или подключи безлимит.",
-    exhausted: "Бесплатный трафик на сегодня закончился. Чтобы продолжить скачивать прямо сейчас, можешь подключить безлимит.",
-    privateBuy: "Чтобы подключить подписку, отправь /buy в личном чате с ботом.",
-    adult: "С безлимитом можно скачивать видео с Pornhub.",
-    needPlan: "Чтобы добавить ИИ-субтитры к видео, сначала подключи подписку.",
-    noTime: "Для этого видео не хватает времени субтитров. Нажми кнопку ниже, чтобы добавить время.",
-    planDesc: "Скачивай 30 дней без суточного лимита. Загрузки с Pornhub и один час ИИ-субтитров уже включены.",
-    extraDesc: "Выбери количество часов кнопками + и −. Использовать их можно с активной подпиской.",
-    hours: "ч субтитров", forwarded: "Я передал твоё сообщение в поддержку.",
-    help: "Нужна помощь с оплатой? Отправь /paysupport и расскажи, что случилось, в одном сообщении.",
-    receiptApproved: "✅ Чек подтверждён, покупка уже активна.",
-    receiptRejected: "Чек не подтвердили. Если перевод уже отправлен, напиши через /paysupport.",
-    receiptReviewed: "Этот чек уже проверили.",
-    receiptOwner: "Проверять чеки может только владелец бота.",
+    buy: "Подключить безлимит", extra: "Добавить время для субтитров", pay: "Оплатить звёздами",
+    support: "Помощь с оплатой", paid: "✅ Оплата прошла\nПокупка записана",
+    stale: "Срок оплаты истёк\nПопробуй начать оплату заново",
+    down: "Что-то пошло не так\nПопробуй ещё раз чуть позже",
+    quota: "Каждый день у тебя есть 300 МБ бесплатно\nЭтот файл не помещается в остаток\nВыбери файл поменьше или подключи безлимит",
+    exhausted: "Бесплатный трафик на сегодня закончился\nЧтобы продолжить скачивать прямо сейчас, можешь подключить безлимит",
+    privateBuy: "Чтобы подключить подписку, отправь /buy в личном чате с ботом",
+    adult: "С безлимитом можно скачивать видео с Pornhub",
+    needPlan: "Чтобы добавить ИИ-субтитры к видео, сначала подключи подписку",
+    noTime: "Для этого видео не хватает времени субтитров\nНажми кнопку ниже, чтобы добавить время",
+    planDesc: "30 дней загрузок без суточного лимита\nЗагрузки с Pornhub\n1 час ИИ-субтитров",
+    chooseHours: "Выбери количество часов кнопками + и −",
+    extraDesc: "Время для субтитров доступно с активной подпиской",
+    hours: "ч субтитров", forwarded: "Я передал твоё сообщение в поддержку",
+    help: "Нужна помощь с оплатой? Отправь /paysupport и расскажи, что случилось, в одном сообщении",
+    receiptApproved: "✅ Чек подтверждён, покупка уже активна",
+    receiptRejected: "Чек не подтвердили\nЕсли перевод уже отправлен, напиши через /paysupport",
+    receiptReviewed: "Этот чек уже проверили",
+    receiptOwner: "Проверять чеки может только владелец бота",
   },
 } as const;
 const purchaseButton = (language: Language, extra: boolean) => ({ inline_keyboard: [[extra
@@ -111,7 +115,8 @@ async function telegram<T>(env: BillingEnv, method: string, payload: object): Pr
 }
 
 const tomanText = (amount: number) => `${new Intl.NumberFormat("fa").format(amount)} تومان`;
-const tomanPending = "رسیدت منتظر بررسیه. نتیجه رو همین‌جا بهت خبر می‌دم.";
+const tomanPending = "⏳ رسیدت منتظر تأییده\nنتیجه رو همین‌جا بهت خبر می‌دم";
+const paymentHeading = (text: string) => ({ type: "bold", offset: 0, length: text.split("\n", 1)[0].length });
 
 async function submitTelegramReceipt(env: BillingEnv, user: number, owner: number, order: TomanOrder,
   file: ReceiptFile, photo: boolean): Promise<string> {
@@ -121,20 +126,20 @@ async function submitTelegramReceipt(env: BillingEnv, user: number, owner: numbe
     method: "POST", body: JSON.stringify({ op: "toman-claim-digest", digest, userId: user }),
   });
   if (!claim?.ok) throw new Error("BILLING_UNAVAILABLE");
-  if (!(await claim.json() as BillingReply).ok) return "این رسید قبلاً ثبت شده. اگه فکر می‌کنی اشتباهی شده، /paysupport رو بزن.";
+  if (!(await claim.json() as BillingReply).ok) return "🧾 این رسید قبلاً ثبت شده\nاگه فکر می‌کنی اشتباهی شده، /paysupport رو بزن";
   const submitted = await billingAction<BillingReply>(env, user, { op: "toman-submit", id: order.id, digest });
-  if (!submitted.ok) return submitted.pending ? tomanPending : "این رسید یا سفارش قبلاً ثبت شده. برای پیگیری /paysupport رو بزن.";
+  if (!submitted.ok) return submitted.pending ? tomanPending : "🧾 این رسید یا سفارش قبلاً ثبت شده\nبرای پیگیری /paysupport رو بزن";
   const product = order.kind === "plan" ? "اشتراک نامحدود ۳۰روزه" : `${order.hours} ساعت زیرنویس`;
   try {
     await telegram(env, photo ? "sendPhoto" : "sendDocument", {
       chat_id: owner, [photo ? "photo" : "document"]: file.file_id, protect_content: true,
-      caption: `رسید کارت‌به‌کارت Downloader\nکاربر: ${user}\n${product} · ${tomanText(order.amount)}\nقبل از تأیید، واریز رو با گردش حساب تطبیق بده.`,
+      caption: `رسید کارت‌به‌کارت Downloader\nکاربر · ${user}\n${product} · ${tomanText(order.amount)}\nقبل از تأیید، واریز رو با گردش حساب تطبیق بده`,
       reply_markup: { inline_keyboard: [[{ text: "تأیید پرداخت", callback_data: `tm:a:${user}:${order.id}` },
         { text: "رد رسید", callback_data: `tm:r:${user}:${order.id}` }]] },
     });
   } catch {
     await billingAction(env, user, { op: "toman-failed", id: order.id });
-    return "رسید به ادمین نرسید. لطفاً همین رسید رو دوباره بفرست.";
+    return "🧾 رسیدت ثبت نشد\nلطفاً همین رسید رو دوباره بفرست";
   }
   await billingAction(env, user, { op: "toman-delivered", id: order.id });
   return tomanPending;
@@ -193,7 +198,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
     });
     if (!result.ok) return new Response(null, { status: 503 });
     if (result.changed) await telegram(env, "sendMessage", {
-      chat_id: id, text: labels.paid,
+      chat_id: id, text: labels.paid, entities: [paymentHeading(labels.paid)],
     }).catch(() => console.warn("billing receipt notification unavailable"));
     return Response.json({ ok: true });
   }
@@ -204,11 +209,11 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
   }
   if (callback) await telegram(env, "answerCallbackQuery", { callback_query_id: callback.id });
   const back = (target = "billing:account") => ({ text: labels.back, callback_data: target });
-  const menu = (text: string, buttons: MenuButton[][]) => {
-    const heading = text.split("\n", 1)[0];
+  const menu = (text: string, buttons: MenuButton[][], bold: string[] = []) => {
     return telegram(env, callback?.message ? "editMessageText" : "sendMessage", {
       chat_id: id, ...(callback?.message ? { message_id: callback.message.message_id } : {}),
-      text, entities: [{ type: "bold", offset: 0, length: heading.length }], reply_markup: { inline_keyboard: buttons },
+      text, entities: [paymentHeading(text), ...bold.map(label => ({ type: "bold", offset: text.indexOf(label), length: label.length }))],
+      reply_markup: { inline_keyboard: buttons },
     });
   };
   try {
@@ -217,8 +222,8 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       if (!order) return null;
       const accepted = receipt.file_id && receipt.file_unique_id && (photo || /^(application\/pdf|image\/(jpeg|png|webp))$/.test(receipt.mime_type || ""));
       const reply = accepted ? await submitTelegramReceipt(env, id, owner, order, receipt, Boolean(photo))
-        : "لطفاً عکس رسید یا فایل PDF رو بفرست.";
-      await telegram(env, "sendMessage", { chat_id: id, text: reply });
+        : "🧾 لطفاً عکس رسید یا فایل PDF رو بفرست";
+      await telegram(env, "sendMessage", { chat_id: id, text: reply, entities: [paymentHeading(reply)] });
       return Response.json({ ok: true });
     }
     const bank = /^billing:bank:(plan|hours):([1-9]\d{0,12})$/.exec(data);
@@ -230,8 +235,10 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       if (!order.ok) await menu(order.pending ? tomanPending : labels.needPlan, [[back(parent)]]);
       else {
         const number = card.match(/.{4}/g)!.join(" ");
-        await menu(`کارت‌به‌کارت\n\nمبلغ واریز · ${tomanText(order.amount!)}\nشماره کارت · ${number}\n\nبعد از واریز، همین‌جا عکس یا PDF رسید رو بفرست. خریدت بعد از بررسی ادمین فعال می‌شه.`,
-          [[{ text: "کپی شماره کارت", copy_text: { text: card } }], [back(`billing:bankback:${order.id}`)]]);
+        const product = kind === "hours" ? `🕒 ${new Intl.NumberFormat("fa").format(hours)} ساعت زیرنویس` : "👑 اشتراک نامحدود ۳۰روزه";
+        const confirmation = kind === "hours" ? "زمان زیرنویس به حسابت اضافه می‌شه" : "اشتراکت فعال می‌شه";
+        await menu(`💳 کارت‌به‌کارت\n\n${product}\n💰 مبلغ واریز · ${tomanText(order.amount!)}\n🔢 شماره کارت\n${number}\n\n🧾 بعد از واریز، عکس یا PDF رسید رو همین‌جا بفرست\n⏳ بعد از تأیید، ${confirmation}`,
+          [[{ text: "کپی شماره کارت", copy_text: { text: card } }], [back(`billing:bankback:${order.id}`)]], ["مبلغ واریز", "شماره کارت"]);
       }
       return Response.json({ ok: true });
     }
@@ -258,11 +265,15 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       const hours = Number(units?.[2] || 1);
       if ((!units && data !== "billing:plan" && entry !== "buy") || hours > MAX_EXTRA_HOURS) return Response.json({ ok: true });
       if (units?.[1] === "hours") {
-        await menu(`${labels.extra}\n\n${labels.extraDesc}`, [[
+        const selected = `${new Intl.NumberFormat(language).format(hours)} ${labels.hours}`;
+        await menu(`🕒 ${labels.extra}\n\n${selected}\n${labels.chooseHours}`, [[
           { text: "−", callback_data: `billing:hours:${Math.max(1, hours - 1)}` },
           { text: String(hours), callback_data: `billing:hours:${hours}` },
           { text: "+", callback_data: `billing:hours:${Math.min(MAX_EXTRA_HOURS, hours + 1)}` },
-        ], [{ text: `${labels.pay} · ⭐ ${hours * SUBTITLE_HOUR_STARS}`, callback_data: `billing:add:${hours}` }], [back()]]);
+        ], [{ text: `⭐ ${labels.pay} · ${hours * SUBTITLE_HOUR_STARS}`, callback_data: `billing:add:${hours}` }],
+        ...(card && hours <= MAX_TOMAN_HOURS
+          ? [[{ text: `💳 کارت‌به‌کارت · ${tomanText(hours * SUBTITLE_HOUR_TOMAN)}`, callback_data: `billing:bank:hours:${hours}` }]] : []),
+        [back()]], [selected]);
       } else {
         const orderId = newId();
         const kind = units ? "hours" : "plan";
@@ -272,7 +283,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
         } else {
           const title = kind === "plan" ? labels.pro : `${hours} ${labels.hours}`;
           const description = kind === "plan" ? labels.planDesc : labels.extraDesc;
-          const canBankPay = card && (kind === "plan" || hours <= MAX_TOMAN_HOURS);
+          const canBankPay = card && kind === "plan";
           const url = await telegram<string>(env, "createInvoiceLink", { title, description,
             payload: `bd1:${id}:${orderId}`, provider_token: "", currency: "XTR",
             prices: [{ label: title, amount: order.stars }],
@@ -280,10 +291,10 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
             if (!canBankPay) throw error;
             return undefined;
           });
-          await menu(`${title}\n\n${description}`, [
-            ...(url ? [[{ text: `${labels.pay} · ⭐ ${order.stars}`, url }]] : []),
+          await menu(`${kind === "plan" ? "👑" : "🕒"} ${title}\n\n${description}`, [
+            ...(url ? [[{ text: `⭐ ${labels.pay} · ${order.stars}`, url }]] : []),
             ...(canBankPay
-              ? [[{ text: "کارت‌به‌کارت", callback_data: `billing:bank:${kind}:${hours}` }]] : []),
+              ? [[{ text: `💳 کارت‌به‌کارت · ${tomanText(PLAN_TOMAN)}`, callback_data: "billing:bank:plan:1" }]] : []),
             [back(kind === "hours" ? `billing:hours:${hours}` : "billing:account")],
           ]);
         }
@@ -314,7 +325,7 @@ export async function reviewTomanReceipt(env: BillingEnv, callback: NonNullable<
     reply_markup: { inline_keyboard: [] } }).catch(() => {});
   if (decision.ok) {
     const recipient = messages[await userLanguage(env, user)];
-    await telegram(env, "sendMessage", { chat_id: user, text: recipient[label] }).catch(() => {});
+    await telegram(env, "sendMessage", { chat_id: user, text: recipient[label], entities: [paymentHeading(recipient[label])] }).catch(() => {});
   }
   return Response.json({ ok: true });
 }
