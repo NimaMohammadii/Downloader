@@ -41,22 +41,22 @@ function fixture() {
 const key = (n) => n.toString(16).padStart(32, '0');
 const hold = (id, kind, amount) => ({ op: 'hold', id: key(id), kind, amount });
 
-test('one 300 MB quota across sources, with atomic reservations, actual delivery and Tehran midnight', async () => {
+test('one 200 MB quota across sources, with atomic reservations, actual delivery and Tehran midnight', async () => {
   const f = fixture();
   let now = Date.parse('2026-12-03T20:29:00Z');
   const clock = Date.now;
   Date.now = () => now;
   try {
-    assert.equal((await f.action(hold(1, 'bytes', 250_000_000))).ok, true);
+    assert.equal((await f.action(hold(1, 'bytes', 150_000_000))).ok, true);
     assert.equal((await f.action(hold(2, 'bytes', 50_000_001))).ok, false);
-    await f.action({ op: 'use', id: key(1), amount: 240_000_000 });
+    await f.action({ op: 'use', id: key(1), amount: 140_000_000 });
     assert.equal((await f.action({ op: 'account' })).bytes, 60_000_000);
     assert.equal((await f.action(hold(2, 'bytes', 60_000_000))).ok, true);
     await f.action({ op: 'release', id: key(2) });
     assert.equal((await f.action({ op: 'account' })).bytes, 60_000_000);
-    assert.equal((await f.action({ op: 'account' }, 43)).bytes, 300_000_000);
+    assert.equal((await f.action({ op: 'account' }, 43)).bytes, 200_000_000);
     now += 60_000;
-    assert.equal((await f.action({ op: 'account' })).bytes, 300_000_000);
+    assert.equal((await f.action({ op: 'account' })).bytes, 200_000_000);
   } finally { Date.now = clock; f.close(); }
 });
 
@@ -94,7 +94,7 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
     await click('billing:bank:plan:1');
     assert.equal(sent.at(-1).method, 'editMessageText');
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].copy_text.text, f.env.TOMAN_CARD_NUMBER);
-    assert.match(sent.at(-1).body.text, /۱۸۰٬۰۰۰ تومان/);
+    assert.match(sent.at(-1).body.text, /۲۳۰٬۰۰۰ تومان/);
     assert.match(sent.at(-1).body.text, /بعد از تأیید، اشتراکت فعال می‌شه/);
     assert.doesNotMatch(sent.at(-1).body.text, /ادمین|\./);
     const bankMenu = sent.at(-1).body;
@@ -166,19 +166,19 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
   try {
     await click('billing:plan');
     const plan = sent.findLast(call => call.method === 'createInvoiceLink').body;
-    assert.equal(plan.prices[0].amount, 50);
+    assert.equal(plan.prices[0].amount, 60);
     assert.equal(sent.at(-1).method, 'editMessageText');
     assert.equal(sent.at(-1).body.message_id, 6);
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/$test');
-    const terms = { currency: 'XTR', total_amount: 50, invoice_payload: plan.payload };
+    const terms = { currency: 'XTR', total_amount: 60, invoice_payload: plan.payload };
     const checkout = (from, total_amount) => handleBillingUpdate(f.env, {
       pre_checkout_query: { ...terms, id: 'pre', from: { id: from }, total_amount },
     }, 900);
-    await checkout(43, 50);
-    assert.equal(sent.at(-1).body.ok, false);
-    await checkout(42, 47);
+    await checkout(43, 60);
     assert.equal(sent.at(-1).body.ok, false);
     await checkout(42, 50);
+    assert.equal(sent.at(-1).body.ok, false);
+    await checkout(42, 60);
     assert.equal(sent.at(-1).body.ok, true);
     assert.equal(await payment(terms, 43, 'other-charge'), null);
     await payment(terms, 42, 'plan-charge');
@@ -216,8 +216,8 @@ test('Worker sends cannot consume allowance on a definitive failed delivery', as
   try {
     const send = (size, callback) => sendWithinAllowance(f.env, 42, size, callback, v => v.size);
     await assert.rejects(send(150_000_000, async () => { throw new Error('test delivery failed'); }), /test delivery failed/);
-    assert.equal((await f.action({ op: 'account' })).bytes, 300_000_000);
-    await send(250_000_000, async () => ({ size: 245_000_000 }));
+    assert.equal((await f.action({ op: 'account' })).bytes, 200_000_000);
+    await send(150_000_000, async () => ({ size: 145_000_000 }));
     assert.equal((await f.action({ op: 'account' })).bytes, 55_000_000);
   } finally { f.close(); }
 });
@@ -254,9 +254,9 @@ test('spending the last bytes sends one purchase prompt, while a reservation alo
   };
   try {
     const notice = { language: 'fa', chatId: 42 };
-    const a = await f.action(hold(1, 'bytes', 200_000_000));
+    const a = await f.action(hold(1, 'bytes', 100_000_000));
     const b = await f.action(hold(2, 'bytes', 100_000_000));
-    await finishUsage(f.env, 42, a.id, 'use', 200_000_000, notice);
+    await finishUsage(f.env, 42, a.id, 'use', 100_000_000, notice);
     assert.equal(sent.length, 0);
     await finishUsage(f.env, 42, b.id, 'use', 100_000_000, notice);
     await finishUsage(f.env, 42, b.id, 'use', 100_000_000, notice);
@@ -282,7 +282,7 @@ test('purchase and account commands open private menus, while navigation edits t
   } }, 900);
   try {
     await billingNotice(f.env, 42, 'fa', 'quota');
-    assert.match(sent.at(-1).body.text, /۳۰۰ مگ دانلود رایگان/);
+    assert.match(sent.at(-1).body.text, /۲۰۰ مگ دانلود رایگان/);
     assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard.map(row => row.map(b => b.callback_data)), [['billing:plan']]);
     await billingNotice(f.env, 42, 'en', 'noTime');
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].callback_data, 'billing:hours:1');
@@ -293,7 +293,7 @@ test('purchase and account commands open private menus, while navigation edits t
     assert.equal(sent.length, 0);
     await command('/account@testbot');
     assert.equal(sent.at(-1).method, 'sendMessage');
-    assert.match(sent.at(-1).body.text, /۳۰۰ مگ/);
+    assert.match(sent.at(-1).body.text, /۲۰۰ مگ/);
     assert.match(sent.at(-1).body.text, /۰ ثانیه/);
     assert.equal(sent.at(-1).body.entities[0].type, 'bold');
     await click('billing:plan');

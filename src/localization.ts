@@ -168,9 +168,9 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
       const welcome = startMessage();
       if (env.BILLING_ENABLED === "1") {
         const [title, quota, account, buy] = {
-          fa: ["اشتراک و سهمیه", "هر روز ۳۰۰ مگ دانلود رایگان داری.", "حجم و زمان زیرنویس باقی‌مونده‌ات رو ببین", "اشتراک نامحدود بگیر"],
-          en: ["Plan and allowance", "You get 300 MB of free downloads every day.", "See your remaining data and subtitle time", "Get the Unlimited plan"],
-          ru: ["Подписка и лимиты", "Каждый день у тебя есть 300 МБ для бесплатных загрузок.", "Узнай, сколько трафика и времени субтитров осталось", "Подключи безлимит"],
+          fa: ["اشتراک و سهمیه", "هر روز ۲۰۰ مگ دانلود رایگان داری.", "حجم و زمان زیرنویس باقی‌مونده‌ات رو ببین", "اشتراک نامحدود بگیر"],
+          en: ["Plan and allowance", "You get 200 MB of free downloads every day.", "See your remaining data and subtitle time", "Get the Unlimited plan"],
+          ru: ["Подписка и лимиты", "Каждый день у тебя есть 200 МБ для бесплатных загрузок.", "Узнай, сколько трафика и времени субтитров осталось", "Подключи безлимит"],
         }[language];
         const crown = { type: "custom_emoji", offset: welcome.text.length + 2, length: "👑".length,
           custom_emoji_id: "5431505596316665041" };

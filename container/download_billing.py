@@ -57,7 +57,7 @@ def reserve_file(size, payload=None):
     payload = payload if payload is not None else _job.get()
     if not payload or not payload.get('billing'):
         return None
-    identifier = exchange(payload, 'billing-bytes', amount=size if type(size) is int and size > 0 else 300_000_000)
+    identifier = exchange(payload, 'billing-bytes', amount=size if type(size) is int and size > 0 else 200_000_000)
     return (payload, identifier) if identifier else None
 
 

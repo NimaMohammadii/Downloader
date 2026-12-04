@@ -1,7 +1,7 @@
-export const DAILY_DOWNLOAD_BYTES = 300_000_000;
-export const PLAN_STARS = 50;
+export const DAILY_DOWNLOAD_BYTES = 200_000_000;
+export const PLAN_STARS = 60;
 export const SUBTITLE_HOUR_STARS = 35;
-export const PLAN_TOMAN = 180_000;
+export const PLAN_TOMAN = 230_000;
 export const SUBTITLE_HOUR_TOMAN = 132_500;
 export const MAX_TOMAN_HOURS = Math.floor(Number.MAX_SAFE_INTEGER / SUBTITLE_HOUR_TOMAN);
 export const MAX_EXTRA_HOURS = Math.floor(Number.MAX_SAFE_INTEGER / 3600);
