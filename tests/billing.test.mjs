@@ -3,13 +3,13 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { build } from 'esbuild';
 
-const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/billing"; export * from "./src/billing-store";',
+const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/billing"; export * from "./src/billing-store"; export { setFixtureLanguage } from "./localization";',
   resolveDir: process.cwd(), loader: 'ts' }, platform: 'node', bundle: true, format: 'esm', write: false,
   plugins: [{ name: 'fixed-user-language', setup(plugin) {
     plugin.onResolve({ filter: /^\.\/localization$/ }, args => ({ path: args.path, namespace: 'stub' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const currentLanguage=()=>"fa"; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'let language="fa"; export const setFixtureLanguage=value=>{language=value}; export const currentLanguage=()=>language; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
   } }] });
-const { billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt } =
+const { billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt, setFixtureLanguage } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 function fixture() {
@@ -58,6 +58,64 @@ test('one 300 MB quota across sources, with atomic reservations, actual delivery
     now += 60_000;
     assert.equal((await f.action({ op: 'account' })).bytes, 300_000_000);
   } finally { Date.now = clock; f.close(); }
+});
+
+test('Persian bank transfers use a copy button, send the receipt only to the owner, and grant the purchase once', async () => {
+  const f = fixture(), sent = [];
+  const fetch = globalThis.fetch;
+  f.env.TOMAN_CARD_NUMBER = '0000000000000000';
+  let failReceipt = true;
+  globalThis.fetch = async (target, options) => {
+    const method = new URL(target).pathname.split('/').at(-1);
+    sent.push({ method, body: JSON.parse(options.body) });
+    if (method === 'sendPhoto' && failReceipt) {
+      failReceipt = false;
+      return Response.json({ ok: false }, { status: 429 });
+    }
+    return Response.json({ ok: true, result: method === 'createInvoiceLink' ? 'https://t.me/$test' : true });
+  };
+  const command = (user = 42) => handleBillingUpdate(f.env, { message: { from: { id: user }, chat: { id: user }, text: '/buy' } }, 900);
+  const click = (data, user = 42) => handleBillingUpdate(f.env, { callback_query: {
+    id: 'click', from: { id: user }, data, message: { message_id: 8, chat: { id: user } },
+  } }, 900);
+  const submit = (user = 42) => handleBillingUpdate(f.env, { message: { from: { id: user }, chat: { id: user },
+    photo: [{ file_id: 'photo-id', file_unique_id: 'stable-id' }] } }, 900);
+  try {
+    setFixtureLanguage('en');
+    await command();
+    assert.ok(!JSON.stringify(sent.at(-1)).includes('billing:bank'));
+    await click('billing:bank:plan:1');
+    assert.equal((await f.action({ op: 'toman-current' })), null);
+    setFixtureLanguage('fa');
+    await command();
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[1][0].callback_data, 'billing:bank:plan:1');
+    await click('billing:bank:plan:1');
+    assert.equal(sent.at(-1).method, 'editMessageText');
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].copy_text.text, f.env.TOMAN_CARD_NUMBER);
+    assert.match(sent.at(-1).body.text, /۱۸۰٬۰۰۰ تومان/);
+    await submit();
+    assert.match(sent.at(-1).body.text, /دوباره بفرست/);
+    await submit();
+    assert.match(sent.at(-1).body.text, /منتظر بررسیه/);
+    const review = sent.findLast(call => call.method === 'sendPhoto');
+    assert.equal(review.body.chat_id, 900);
+    assert.equal(review.body.photo, 'photo-id');
+    const [approve] = review.body.reply_markup.inline_keyboard[0];
+    assert.equal((await f.action({ op: 'account' })).seconds, 0);
+    const decide = id => reviewTomanReceipt(f.env, { id: 'check', from: { id }, data: approve.callback_data,
+      message: { message_id: 7, chat: { id } } }, 900);
+    await decide(901);
+    assert.equal((await f.action({ op: 'account' })).seconds, 0);
+    await decide(900);
+    await decide(900);
+    assert.equal((await f.action({ op: 'account' })).seconds, 3600);
+    await click('billing:bank:hours:2');
+    assert.match(sent.at(-1).body.text, /۲۶۵٬۰۰۰ تومان/);
+    await click('billing:bank:plan:1', 43);
+    await submit(43);
+    assert.match(sent.at(-1).body.text, /قبلاً ثبت شده/);
+    assert.equal(sent.filter(call => call.method === 'sendPhoto').length, 2);
+  } finally { setFixtureLanguage('fa'); globalThis.fetch = fetch; f.close(); }
 });
 
 test('Stars invoices grant only the buyer one plan hour and exact extra hours, once per charge', async () => {

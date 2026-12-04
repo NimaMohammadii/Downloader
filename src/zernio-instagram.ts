@@ -2,7 +2,7 @@ import { isAdmin, type AdminStatsEnv } from "./admin";
 import { instagramDmMembershipPrompt } from "./membership";
 import { restrictionNotice, userRestriction } from "./restrictions";
 import { instagramDmStartToken } from "./start-message";
-import { localizePayload } from "./localization";
+import { currentLanguage, localizePayload } from "./localization";
 
 const ORIGIN = "https://downloader.vexaagent.workers.dev";
 const WEBHOOK = "/instagram/dm/webhook";
@@ -25,7 +25,8 @@ export type InstagramDm = {
   permalink?: string;
   attachments: { index: number; kind: "photo" | "video" | "unknown" }[];
 };
-type Pairing = { chatId?: number; token?: string; accountId?: string; senderId?: string; items?: InstagramDm[]; reply?: boolean };
+type Pairing = { chatId?: number; token?: string; accountId?: string; senderId?: string; items?: InstagramDm[]; reply?: boolean;
+  linked?: boolean; changing?: boolean; changeRequired?: boolean; replaced?: boolean };
 export type InstagramDmEnv = Partial<AdminStatsEnv> & { BOT_TOKEN: string; ZERNIO_API?: string; WEBHOOK_SECRET?: string; MEMBERSHIP_CHANNEL?: string };
 type QueueDm = (dm: InstagramDm, chatId: number, replyTo?: number) => Promise<void>;
 type Media = { kind: "photo" | "video"; url: string; width: number; height: number; size: number | null };
@@ -41,7 +42,7 @@ async function store<T>(env: InstagramDmEnv, action: string, value: object = {})
 // A dedicated instance of the existing SQLite Durable Object handles OAuth and pairing.
 export async function instagramDmStore(request: Request, storage: DurableObjectStorage): Promise<Response> {
   const input = await request.json() as { action: string; connection?: Connection; dm?: InstagramDm;
-    token?: string; chatId?: number };
+    token?: string; chatId?: number; requiresChange?: boolean };
   const now = Date.now();
   if (input.action === "connection") return Response.json(await storage.get<Connection>("connection") ?? null);
   if (input.action === "use-existing" && input.connection) {
@@ -58,22 +59,47 @@ export async function instagramDmStore(request: Request, storage: DurableObjectS
     dm TEXT NOT NULL, PRIMARY KEY (account, sender, message)
   )`);
   sql.exec("CREATE INDEX IF NOT EXISTS ig_dm_pending_expiry ON ig_dm_pending(expires)");
+  sql.exec("CREATE INDEX IF NOT EXISTS ig_dm_pair_chat ON ig_dm_pair(chat)");
+  sql.exec("CREATE TABLE IF NOT EXISTS ig_dm_change (chat INTEGER PRIMARY KEY, expires INTEGER NOT NULL)");
   const active = await storage.get<Connection>("connection");
   return Response.json(storage.transactionSync((): Pairing => {
     sql.exec("DELETE FROM ig_dm_pending WHERE expires <= ?", now);
+    const chat = input.chatId;
+    if (chat && ["status", "change", "cancel-change", "disconnect", "linked"].includes(input.action)) {
+      if (input.action === "linked") return { linked: Boolean(active && input.dm?.accountId === active.accountId &&
+        sql.exec("SELECT 1 FROM ig_dm_pair WHERE account = ? AND sender = ? AND chat = ?", active.accountId, input.dm.senderId, chat).toArray().length) };
+      if (input.action === "disconnect") {
+        removeLinks(chat);
+        sql.exec("DELETE FROM ig_dm_change WHERE chat = ?", chat);
+        return { linked: false };
+      }
+      const links = active ? sql.exec<{ sender: string }>(
+        "SELECT sender FROM ig_dm_pair WHERE account = ? AND chat = ? LIMIT 2", active.accountId, chat).toArray() : [];
+      if (input.action === "change" && links.length) {
+        sql.exec("DELETE FROM ig_dm_change WHERE expires <= ?", now);
+        sql.exec("INSERT INTO ig_dm_change(chat,expires) VALUES (?,?) ON CONFLICT(chat) DO UPDATE SET expires = excluded.expires", chat, now + TOKEN_MS);
+      }
+      if (input.action === "cancel-change") sql.exec("DELETE FROM ig_dm_change WHERE chat = ?", chat);
+      return { linked: Boolean(links.length), changing: links.length > 0 && canChange(chat),
+        ...(links.length === 1 ? { accountId: active?.accountId, senderId: links[0].sender } : {}) };
+    }
     if (input.action === "replied" && input.token) {
       sql.exec("UPDATE ig_dm_pair SET replied = 2 WHERE token = ?", input.token);
       return {};
     }
-    if ((input.action === "pairing" || input.action === "pair") && input.token && input.chatId) {
+    if ((input.action === "pairing" || input.action === "pair") && input.token && chat) {
       const row = sql.exec<{ account: string; sender: string; chat: number | null }>(
         "SELECT account,sender,chat FROM ig_dm_pair WHERE token = ? AND expires > ?", input.token, now).toArray()[0];
-      if (!row || row.account !== active?.accountId || (row.chat !== null && row.chat !== input.chatId)) return {};
-      if (input.action === "pairing") return { accountId: row.account, senderId: row.sender };
-      sql.exec("UPDATE ig_dm_pair SET chat = ? WHERE account = ? AND sender = ?", input.chatId, row.account, row.sender);
+      if (!row || row.account !== active?.accountId || (row.chat !== null && row.chat !== chat)) return {};
+      const replacing = row.chat === null && sql.exec("SELECT 1 FROM ig_dm_pair WHERE account = ? AND chat = ? LIMIT 1", row.account, chat).toArray().length > 0;
+      if (row.chat === null && (replacing || input.requiresChange) && !canChange(chat)) return { changeRequired: true };
+      if (input.action === "pairing") return { accountId: row.account, senderId: row.sender, replaced: replacing };
+      if (replacing) removeLinks(chat);
+      if (row.chat === null) sql.exec("DELETE FROM ig_dm_change WHERE chat = ?", chat);
+      sql.exec("UPDATE ig_dm_pair SET chat = ? WHERE account = ? AND sender = ?", chat, row.account, row.sender);
       const items = sql.exec<{ dm: string }>("SELECT dm FROM ig_dm_pending WHERE account = ? AND sender = ? ORDER BY rowid",
         row.account, row.sender).toArray().map(row => JSON.parse(row.dm) as InstagramDm);
-      return { chatId: input.chatId, items };
+      return { chatId: chat, items, replaced: replacing };
     }
     const dm = input.dm;
     if (input.action !== "receive" || !dm || dm.accountId !== active?.accountId) return {};
@@ -89,6 +115,17 @@ export async function instagramDmStore(request: Request, storage: DurableObjectS
       dm.accountId, dm.senderId, dm.messageId, now + TOKEN_MS, JSON.stringify(dm));
     return { token, reply: newToken || row.replied !== 2 };
   }));
+
+  function canChange(chat: number): boolean {
+    return sql.exec("SELECT 1 FROM ig_dm_change WHERE chat = ? AND expires > ?", chat, now).toArray().length > 0;
+  }
+
+  function removeLinks(chat: number): void {
+    sql.exec(`DELETE FROM ig_dm_pending WHERE EXISTS (
+      SELECT 1 FROM ig_dm_pair WHERE chat = ? AND account = ig_dm_pending.account AND sender = ig_dm_pending.sender
+    )`, chat);
+    sql.exec("DELETE FROM ig_dm_pair WHERE chat = ?", chat);
+  }
 }
 
 async function api(env: InstagramDmEnv, path: string, options: RequestInit = {}): Promise<Response> {
@@ -101,17 +138,19 @@ async function json<T>(response: Response): Promise<T> {
   return response.json();
 }
 
-async function instagramFollower(env: InstagramDmEnv, accountId: string, senderId: string): Promise<boolean | null> {
-  if (!env.ZERNIO_API?.trim()) return null;
+async function instagramProfile(env: InstagramDmEnv, accountId: string, senderId: string, refresh = true):
+  Promise<{ follows: boolean | null; username?: string }> {
+  if (!env.ZERNIO_API?.trim()) return { follows: null };
   try {
-    const result = await json<{ isFollower?: boolean | null }>(await api(env,
-      `/accounts/${encodeURIComponent(accountId)}/follow-status/${encodeURIComponent(senderId)}?refresh=true`));
-    return typeof result.isFollower === "boolean" ? result.isFollower : null;
+    const result = await json<{ isFollower?: boolean | null; username?: string }>(await api(env,
+      `/accounts/${encodeURIComponent(accountId)}/follow-status/${encodeURIComponent(senderId)}?refresh=${refresh}`));
+    return { follows: typeof result.isFollower === "boolean" ? result.isFollower : null,
+      username: typeof result.username === "string" && /^[A-Za-z0-9._]{1,30}$/.test(result.username) ? result.username : undefined };
   } catch (error) {
     console.warn("Instagram DM follow check failed", {
       code: error instanceof Error && /^IG_DM_ZERNIO_\d{3}$/.test(error.message) ? error.message : "REQUEST_FAILED",
     });
-    return null;
+    return { follows: null };
   }
 }
 
@@ -284,6 +323,88 @@ export async function instagramDmRequest(request: Request, env: InstagramDmEnv, 
   }
 }
 
+const managementCopy = {
+  fa: {
+    title: "اتصال اینستاگرام", connected: "حساب اینستاگرامت وصله.", guide: "از حسابی که می‌خوای وصل کنی، پیج @vexasee.ai رو فالو کن و یه پست یا ریل براش بفرست. توی دایرکت روی Connect Telegram بزن و همین‌جا Start رو بزن.",
+    switchGuide: "تا ۳۰ دقیقه فرصت داری حساب جدید رو وصل کنی. همین که وصل شد، حساب قبلی قطع می‌شه.",
+    change: "تغییر حساب", cancel: "لغو تغییر", disconnect: "قطع اتصال", confirm: "آره، قطعش کن", back: "‹ برگشت",
+    confirmText: "اتصال اینستاگرام به تلگرامت قطع بشه؟ برای دانلود از دایرکت باید دوباره وصلش کنی.",
+    disconnected: "اتصال اینستاگرامت قطع شد.", replaced: "حساب جدید اینستاگرامت وصل شد.", open: "باز کردن پیج اینستاگرام",
+    needsChange: "برای وصل کردن یه حساب دیگه، اول /instagram رو بزن و «تغییر حساب» رو انتخاب کن.",
+    connect: "اتصال حساب", noLink: "حساب اینستاگرامی به تلگرامت وصل نیست.",
+    expired: "این لینک معتبر نیست یا منقضی شده. پست رو دوباره توی دایرکت بفرست.",
+    linked: "اینستاگرام و تلگرامت وصل شدن. حالا پست یا ریل رو توی دایرکت بفرست.",
+  },
+  en: {
+    title: "Instagram connection", connected: "Your Instagram account is connected.", guide: "From the account you want to connect, follow @vexasee.ai and send it a post or reel. Tap Connect Telegram in Instagram, then tap Start here.",
+    switchGuide: "You have 30 minutes to connect the new account. Your current account stays connected until the switch is complete.",
+    change: "Change account", cancel: "Cancel change", disconnect: "Disconnect", confirm: "Yes, disconnect", back: "‹ Back",
+    confirmText: "Disconnect Instagram from this Telegram chat? You can connect it again to download from Instagram Direct.",
+    disconnected: "Your Instagram account was disconnected.", replaced: "Your new Instagram account is connected.", open: "Open Instagram profile",
+    needsChange: "To connect a different account, send /instagram and choose Change account first.",
+    connect: "Connect account", noLink: "No Instagram account is connected to this Telegram chat.",
+    expired: "This link is invalid or has expired. Share the post in Instagram Direct again.",
+    linked: "Instagram and Telegram are connected. Send a post or reel in Instagram Direct to download it.",
+  },
+  ru: {
+    title: "Подключение Instagram", connected: "Твой аккаунт Instagram подключён.", guide: "С аккаунта, который хочешь подключить, подпишись на @vexasee.ai и отправь пост или рилс. Нажми Connect Telegram в Instagram, а затем Start здесь.",
+    switchGuide: "На подключение нового аккаунта есть 30 минут. Текущий аккаунт останется подключённым до завершения смены.",
+    change: "Сменить аккаунт", cancel: "Отменить смену", disconnect: "Отключить", confirm: "Да, отключить", back: "‹ Назад",
+    confirmText: "Отключить Instagram от этого чата в Telegram? Для скачивания из Instagram Direct его можно подключить снова.",
+    disconnected: "Твой аккаунт Instagram отключён.", replaced: "Твой новый аккаунт Instagram подключён.", open: "Открыть профиль Instagram",
+    needsChange: "Чтобы подключить другой аккаунт, сначала отправь /instagram и выбери «Сменить аккаунт».",
+    connect: "Подключить аккаунт", noLink: "К этому чату в Telegram не подключён аккаунт Instagram.",
+    expired: "Ссылка недействительна или устарела. Отправь пост в Instagram Direct ещё раз.",
+    linked: "Instagram и Telegram подключены. Отправь пост или рилс в Instagram Direct, чтобы скачать его.",
+  },
+} as const;
+
+type InstagramTelegramUpdate = {
+  message?: { text?: string; from?: { id: number }; chat: { id: number } };
+  callback_query?: { id: string; data?: string; from: { id: number }; message?: { message_id: number; chat: { id: number } } };
+};
+
+export async function instagramDmManagement(env: InstagramDmEnv, update: InstagramTelegramUpdate): Promise<Response | null> {
+  const callback = update.callback_query;
+  const action = /^igconnect:(status|connect|change|cancel-change|confirm|disconnect)$/.exec(callback?.data || "")?.[1];
+  if (!action && !/^\/instagram(?:@[A-Za-z0-9_]+)?$/i.test(update.message?.text?.trim() || "")) return null;
+  const actor = callback?.from.id ?? update.message?.from?.id;
+  const chat = callback?.message?.chat.id ?? update.message?.chat.id;
+  if (callback) await telegram(env, "answerCallbackQuery", { callback_query_id: callback.id });
+  if (!chat || chat <= 0 || chat !== actor) return Response.json({ ok: true });
+
+  const copy = managementCopy[currentLanguage()];
+  const state = await store<Pairing>(env, action === "change" || action === "cancel-change" || action === "disconnect" ? action : "status", { chatId: chat });
+  const button = (text: string, target: string) => ({ text, callback_data: `igconnect:${target}` });
+  const open = { text: copy.open, url: PROFILE_URL };
+  const back = button(copy.back, "status");
+  let detail: string;
+  let rows: { text: string; callback_data?: string; url?: string }[][];
+  if (action === "confirm" && state.linked) {
+    detail = copy.confirmText;
+    rows = [[button(copy.confirm, "disconnect")], [back]];
+  } else if (action === "disconnect") {
+    detail = copy.disconnected;
+    rows = [[button(copy.connect, "connect")]];
+  } else if (state.changing) {
+    detail = `${copy.guide}\n\n${copy.switchGuide}`;
+    rows = [[open], [button(copy.cancel, "cancel-change")]];
+  } else if (state.linked) {
+    const profile = state.accountId && state.senderId ? await instagramProfile(env, state.accountId, state.senderId, false) : undefined;
+    detail = profile?.username ? `${copy.connected}\n@${profile.username}` : copy.connected;
+    rows = [[button(copy.change, "change")], [button(copy.disconnect, "confirm")]];
+  } else {
+    detail = `${copy.noLink}\n\n${copy.guide}`;
+    rows = [[open]];
+  }
+  await telegram(env, callback ? "editMessageText" : "sendMessage", {
+    chat_id: chat, ...(callback?.message ? { message_id: callback.message.message_id } : {}),
+    text: `${copy.title}\n\n${detail}`, entities: [{ type: "bold", offset: 0, length: copy.title.length }],
+    reply_markup: { inline_keyboard: rows },
+  });
+  return Response.json({ ok: true });
+}
+
 export async function instagramDmStart(env: InstagramDmEnv, message: { text?: string; chat: { id: number }; from?: { id: number };
     message_id: number }, queue: QueueDm): Promise<Response | null> {
   const token = instagramDmStartToken(message.text);
@@ -293,27 +414,29 @@ export async function instagramDmStart(env: InstagramDmEnv, message: { text?: st
     return Response.json({ ok: true });
   const pairing = await store<Pairing>(env, "pairing", { token, chatId });
   if (pairing.accountId && pairing.senderId) {
-    const follows = await instagramFollower(env, pairing.accountId, pairing.senderId);
+    const { follows } = await instagramProfile(env, pairing.accountId, pairing.senderId);
     if (follows !== true) {
       await telegram(env, "sendMessage", localizePayload({ chat_id: chatId, ...followPrompt(follows) }));
       return Response.json({ ok: true });
     }
   }
-  const route = pairing.accountId && pairing.senderId ? await store<Pairing>(env, "pair", { token, chatId }) : {};
+  const route = pairing.accountId && pairing.senderId
+    ? await store<Pairing>(env, "pair", { token, chatId, ...(pairing.replaced ? { requiresChange: true } : {}) }) : {};
   const items = route.items ?? [];
+  const copy = managementCopy[currentLanguage()];
+  if (route.replaced || !items.length) await telegram(env, "sendMessage", { chat_id: chatId, text:
+    route.replaced ? copy.replaced : route.chatId ? copy.linked :
+      pairing.changeRequired || route.changeRequired ? copy.needsChange : copy.expired });
   for (const dm of items) await queue(dm, chatId, message.message_id);
-  if (!items.length) await telegram(env, "sendMessage", { chat_id: chatId, text: route.chatId
-    ? "اینستاگرام و تلگرام وصل‌اند. پست را دوباره در دایرکت بفرست."
-    : "این لینک معتبر نیست یا منقضی شده. پست را دوباره در دایرکت بفرست." });
   return Response.json({ ok: true });
 }
 
 export async function instagramDmDeliveryGate(env: InstagramDmEnv, userId: number, dm: InstagramDm): Promise<Record<string, unknown> | null> {
   const restriction = await userRestriction(env, userId);
   if (restriction.restricted) return restrictionNotice(restriction);
-  const connection = await store<Connection | null>(env, "connection");
-  if (connection?.accountId !== dm.accountId) return followPrompt(null);
-  const follows = await instagramFollower(env, dm.accountId, dm.senderId);
+  const link = await store<Pairing>(env, "linked", { dm, chatId: userId });
+  if (!link.linked) return { text: managementCopy[currentLanguage()].noLink };
+  const { follows } = await instagramProfile(env, dm.accountId, dm.senderId);
   if (follows !== true) {
     if (follows === false) await replyToInstagramDm(env, dm,
       "Follow @vexasee.ai to use downloads from this chat. Once you've followed, share the post or reel here again.",

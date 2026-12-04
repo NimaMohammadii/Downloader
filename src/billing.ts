@@ -1,16 +1,20 @@
 import { currentLanguage, userLanguage, type Language } from "./localization";
-import { DAILY_DOWNLOAD_BYTES, MAX_EXTRA_HOURS, PLAN_STARS, SUBTITLE_HOUR_STARS, type BillingAccount } from "./billing-store";
+import { DAILY_DOWNLOAD_BYTES, MAX_EXTRA_HOURS, MAX_TOMAN_HOURS, PLAN_STARS, SUBTITLE_HOUR_STARS, type BillingAccount } from "./billing-store";
 
-type BillingEnv = { BILLING_ENABLED?: string; BOT_TOKEN: string; ADMIN_STATS?: {
+type BillingEnv = { BILLING_ENABLED?: string; TOMAN_CARD_NUMBER?: string; BOT_TOKEN: string; ADMIN_STATS?: {
   getByName(name: string): { fetch(input: string, init?: RequestInit): Promise<Response> };
 } };
 type Payment = { currency?: string; total_amount?: number; invoice_payload?: string; telegram_payment_charge_id?: string };
+type ReceiptFile = { file_id: string; file_unique_id: string; mime_type?: string };
 type Update = { message?: { from?: { id: number }; chat: { id: number; type?: string }; text?: string;
-  successful_payment?: Payment; refunded_payment?: Payment };
+  successful_payment?: Payment; refunded_payment?: Payment; photo?: ReceiptFile[]; document?: ReceiptFile };
   pre_checkout_query?: Payment & { id: string; from: { id: number } };
   callback_query?: { id: string; from: { id: number }; data?: string; message?: { message_id: number; chat: { id: number } } };
 };
-type BillingReply = { ok: boolean; id?: string; unlimited?: boolean; changed?: boolean; stars?: number; seconds?: number; exhausted?: boolean };
+type BillingReply = { ok: boolean; id?: string; unlimited?: boolean; changed?: boolean; stars?: number; seconds?: number; exhausted?: boolean;
+  amount?: number; pending?: boolean; kind?: "plan" | "hours"; hours?: number };
+type TomanOrder = { id: string; kind: "plan" | "hours"; hours: number; amount: number };
+type MenuButton = { text: string; callback_data?: string; url?: string; copy_text?: { text: string } };
 type Action = { op: string; [key: string]: unknown };
 const messages = {
   fa: {
@@ -106,6 +110,36 @@ async function telegram<T>(env: BillingEnv, method: string, payload: object): Pr
   return result.result;
 }
 
+const tomanText = (amount: number) => `${new Intl.NumberFormat("fa").format(amount)} تومان`;
+const tomanPending = "رسیدت منتظر بررسیه. نتیجه رو همین‌جا بهت خبر می‌دم.";
+
+async function submitTelegramReceipt(env: BillingEnv, user: number, owner: number, order: TomanOrder,
+  file: ReceiptFile, photo: boolean): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(file.file_unique_id));
+  const digest = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  const claim = await env.ADMIN_STATS?.getByName("toman-receipt-digests").fetch("https://billing/billing", {
+    method: "POST", body: JSON.stringify({ op: "toman-claim-digest", digest, userId: user }),
+  });
+  if (!claim?.ok) throw new Error("BILLING_UNAVAILABLE");
+  if (!(await claim.json() as BillingReply).ok) return "این رسید قبلاً ثبت شده. اگه فکر می‌کنی اشتباهی شده، /paysupport رو بزن.";
+  const submitted = await billingAction<BillingReply>(env, user, { op: "toman-submit", id: order.id, digest });
+  if (!submitted.ok) return submitted.pending ? tomanPending : "این رسید یا سفارش قبلاً ثبت شده. برای پیگیری /paysupport رو بزن.";
+  const product = order.kind === "plan" ? "اشتراک نامحدود ۳۰روزه" : `${order.hours} ساعت زیرنویس`;
+  try {
+    await telegram(env, photo ? "sendPhoto" : "sendDocument", {
+      chat_id: owner, [photo ? "photo" : "document"]: file.file_id, protect_content: true,
+      caption: `رسید کارت‌به‌کارت Downloader\nکاربر: ${user}\n${product} · ${tomanText(order.amount)}\nقبل از تأیید، واریز رو با گردش حساب تطبیق بده.`,
+      reply_markup: { inline_keyboard: [[{ text: "تأیید پرداخت", callback_data: `tm:a:${user}:${order.id}` },
+        { text: "رد رسید", callback_data: `tm:r:${user}:${order.id}` }]] },
+    });
+  } catch {
+    await billingAction(env, user, { op: "toman-failed", id: order.id });
+    return "رسید به ادمین نرسید. لطفاً همین رسید رو دوباره بفرست.";
+  }
+  await billingAction(env, user, { op: "toman-delivered", id: order.id });
+  return tomanPending;
+}
+
 function subtitleTime(seconds: number, language: Language): string {
   const units = { hour: Math.floor(seconds / 3600), minute: Math.floor(seconds / 60) % 60, second: seconds % 60 } as const;
   const parts = (Object.keys(units) as (keyof typeof units)[]).filter(unit => units[unit] || (unit === "second" && !seconds));
@@ -131,10 +165,13 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
   const text = message?.text?.trim() || "";
   const command = /^\/(account|buy|paysupport)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(text);
   const entry = /^\/start(?:@[A-Za-z0-9_]+)?\s+buy$/i.test(text) ? "buy" : command?.[1].toLowerCase();
-  const data = callback?.data || "";
-  if (!checkout && !transfer && (!billingEnabled(env) || !entry && !data.startsWith("billing:"))) return null;
+  let data = callback?.data || "";
   const language = currentLanguage();
   const labels = messages[language];
+  const card = language === "fa" && /^\d{16}$/.test(env.TOMAN_CARD_NUMBER || "") ? env.TOMAN_CARD_NUMBER : undefined;
+  const photo = message?.photo?.at(-1);
+  const receipt = photo || message?.document;
+  if (!checkout && !transfer && (!billingEnabled(env) || !entry && !data.startsWith("billing:") && !(card && receipt))) return null;
   const id = checkout?.from.id ?? callback?.from.id ?? message?.from?.id;
   if (id === undefined) return Response.json({ ok: true });
   if (checkout) {
@@ -167,7 +204,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
   }
   if (callback) await telegram(env, "answerCallbackQuery", { callback_query_id: callback.id });
   const back = (target = "billing:account") => ({ text: labels.back, callback_data: target });
-  const menu = (text: string, buttons: { text: string; callback_data?: string; url?: string }[][]) => {
+  const menu = (text: string, buttons: MenuButton[][]) => {
     const heading = text.split("\n", 1)[0];
     return telegram(env, callback?.message ? "editMessageText" : "sendMessage", {
       chat_id: id, ...(callback?.message ? { message_id: callback.message.message_id } : {}),
@@ -175,6 +212,34 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
     });
   };
   try {
+    if (card && receipt) {
+      const order = await billingAction<TomanOrder | null>(env, id, { op: "toman-current" });
+      if (!order) return null;
+      const accepted = receipt.file_id && receipt.file_unique_id && (photo || /^(application\/pdf|image\/(jpeg|png|webp))$/.test(receipt.mime_type || ""));
+      const reply = accepted ? await submitTelegramReceipt(env, id, owner, order, receipt, Boolean(photo))
+        : "لطفاً عکس رسید یا فایل PDF رو بفرست.";
+      await telegram(env, "sendMessage", { chat_id: id, text: reply });
+      return Response.json({ ok: true });
+    }
+    const bank = /^billing:bank:(plan|hours):([1-9]\d{0,12})$/.exec(data);
+    if (card && bank) {
+      const kind = bank[1];
+      const hours = Number(bank[2]);
+      const order = await billingAction<BillingReply>(env, id, { op: "toman-order", id: newId(), kind, hours });
+      const parent = kind === "hours" ? `billing:hours:${hours}` : "billing:plan";
+      if (!order.ok) await menu(order.pending ? tomanPending : labels.needPlan, [[back(parent)]]);
+      else {
+        const number = card.match(/.{4}/g)!.join(" ");
+        await menu(`کارت‌به‌کارت\n\nمبلغ واریز · ${tomanText(order.amount!)}\nشماره کارت · ${number}\n\nبعد از واریز، همین‌جا عکس یا PDF رسید رو بفرست. خریدت بعد از بررسی ادمین فعال می‌شه.`,
+          [[{ text: "کپی شماره کارت", copy_text: { text: card } }], [back(`billing:bankback:${order.id}`)]]);
+      }
+      return Response.json({ ok: true });
+    }
+    const bankBack = /^billing:bankback:([a-f0-9]{32})$/.exec(data);
+    if (bankBack) {
+      const order = await billingAction<BillingReply>(env, id, { op: "toman-cancel", id: bankBack[1] });
+      data = order.kind === "hours" ? `billing:hours:${order.hours}` : "billing:plan";
+    }
     if (entry === "account" || data === "billing:account") {
       const account = await billingAction<BillingAccount>(env, id, { op: "account" });
       const active = account.expires > Date.now();
@@ -207,12 +272,18 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
         } else {
           const title = kind === "plan" ? labels.pro : `${hours} ${labels.hours}`;
           const description = kind === "plan" ? labels.planDesc : labels.extraDesc;
+          const canBankPay = card && (kind === "plan" || hours <= MAX_TOMAN_HOURS);
           const url = await telegram<string>(env, "createInvoiceLink", { title, description,
             payload: `bd1:${id}:${orderId}`, provider_token: "", currency: "XTR",
             prices: [{ label: title, amount: order.stars }],
+          }).catch(error => {
+            if (!canBankPay) throw error;
+            return undefined;
           });
           await menu(`${title}\n\n${description}`, [
-            [{ text: `${labels.pay} · ⭐ ${order.stars}`, url }],
+            ...(url ? [[{ text: `${labels.pay} · ⭐ ${order.stars}`, url }]] : []),
+            ...(canBankPay
+              ? [[{ text: "کارت‌به‌کارت", callback_data: `billing:bank:${kind}:${hours}` }]] : []),
             [back(kind === "hours" ? `billing:hours:${hours}` : "billing:account")],
           ]);
         }

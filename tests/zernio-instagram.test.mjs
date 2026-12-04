@@ -9,7 +9,7 @@ const bundle = await build({ entryPoints: ['src/zernio-instagram.ts'], bundle: t
     b.onResolve({ filter: /^\.\/(admin|membership|restrictions)$/ }, args => ({ path: args.path, namespace: 'stub' }));
     b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isAdmin = (_env, id) => id === 41; export const instagramDmMembershipPrompt = async () => null; export const userRestriction = async () => ({ restricted: false }); export const restrictionNotice = () => ({});' }));
   } }] });
-const { instagramDmPanel, instagramDmRequest, instagramDmStart, instagramDmStore, resolveInstagramDm, instagramDmDeliveryGate } =
+const { instagramDmPanel, instagramDmRequest, instagramDmStart, instagramDmStore, resolveInstagramDm, instagramDmDeliveryGate, instagramDmManagement } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const origin = 'https://downloader.vexaagent.workers.dev';
 const webhook = origin + '/instagram/dm/webhook';
@@ -53,8 +53,8 @@ function fixture() {
     if (path === '/api/v1/webhooks/settings' && opts?.method === 'POST') return Response.json({ success: true });
     if (path === '/api/v1/webhooks/settings') return Response.json({ webhooks: [{ _id: 'b'.repeat(24), url: 'https://other.invalid/webhook' }] });
     if (path.startsWith(`/api/v1/accounts/${accountId}/follow-status/`)) {
-      assert.equal(url.searchParams.get('refresh'), 'true');
-      return Response.json({ isFollower: follows });
+      assert.match(url.searchParams.get('refresh'), /^(true|false)$/);
+      return Response.json({ isFollower: follows, username: 'test.account' });
     }
     if (path.endsWith('/getMe')) return Response.json({ result: { username: 'FixtureBot' } });
     if (path.endsWith('/attachments/0')) {
@@ -71,7 +71,7 @@ function fixture() {
       if (failReply) { failReply = false; return Response.json({}, { status: 429 }); }
       sent.push(body); return Response.json({ success: true });
     }
-    if (path.endsWith('/sendMessage')) return Response.json({ ok: true });
+    if (/\/(sendMessage|editMessageText|answerCallbackQuery)$/.test(path)) return Response.json({ ok: true });
     throw new Error('Unexpected request ' + path);
   };
   const queue = async (...args) => queued.push(args);
@@ -109,6 +109,50 @@ test('admin reuses the requested Instagram account and adds a scoped webhook alo
     assert.deepEqual(hook.body.events, ['message.received']);
     assert.equal(hook.body.secret, sign(secret, webhook));
     assert.equal(f.values.get('connection').accountId, accountId);
+  } finally { f.close(); }
+});
+
+test('switch and disconnect require a private, explicitly authorized change and do not leave the old sender linked', async () => {
+  const f = fixture();
+  const chatId = 111;
+  const menu = (data, actor = chatId, chat = chatId) => instagramDmManagement(f.env, data
+    ? { callback_query: { id: 'click', from: { id: actor }, data: 'igconnect:' + data, message: { message_id: 17, chat: { id: chat } } } }
+    : { message: { text: '/instagram', from: { id: actor }, chat: { id: chat } } });
+  const lastToken = () => f.sent.at(-1).buttons[1].url.match(/igdm_([a-f0-9]{32})/)[1];
+  try {
+    f.activate();
+    await f.receive(f.event('first', 8192));
+    const old = lastToken();
+    await f.pair(old, chatId);
+    await menu();
+    assert.match(f.requests.at(-1).body.text, /@test\.account/);
+    await f.receive(f.event('second', 8193));
+    const replacement = lastToken();
+    await f.pair(replacement, chatId);
+    assert.match(f.requests.at(-1).body.text, /تغییر حساب/);
+    await menu('change');
+    assert.equal(f.requests.at(-1).body.message_id, 17);
+    await menu('cancel-change');
+    await f.pair(replacement, chatId);
+    await f.receive(f.event('old-remains', 8192));
+    assert.deepEqual(f.queued.map(([dm]) => dm.messageId), ['first', 'old-remains']);
+    await menu('change');
+    await f.pair(replacement, chatId);
+    await f.receive(f.event('old-stopped', 8192));
+    await f.pair(old, chatId);
+    await f.receive(f.event('new-delivery', 8193));
+    assert.deepEqual(f.queued.map(([dm]) => dm.messageId), ['first', 'old-remains', 'second', 'new-delivery']);
+    await menu('disconnect', 222);
+    await f.receive(f.event('still-connected', 8193));
+    assert.equal(f.queued.at(-1)[0].messageId, 'still-connected');
+    await menu('confirm');
+    assert.match(f.requests.at(-1).body.text, /قطع بشه/);
+    await menu('disconnect');
+    assert.match(f.requests.at(-1).body.text, /قطع شد/);
+    await f.pair(replacement, chatId);
+    await f.receive(f.event('new-stopped', 8193));
+    assert.equal(f.queued.at(-1)[0].messageId, 'still-connected');
+    assert.match((await instagramDmDeliveryGate(f.env, chatId, f.queued.at(-1)[0])).text, /وصل نیست/);
   } finally { f.close(); }
 });
 
@@ -188,8 +232,9 @@ test('Direct download workflows check the follow before trying providers and res
   const env = { BOT_TOKEN: 'fixture', ADMIN_IDS: '42', ZERNIO_API: secret,
     BRIGHTDATA_API_KEY: 'fixture', APIFY_API_TOKEN: 'fixture',
     INSTAGRAM_SESSIONID: '42:fixture',
-    ADMIN_STATS: { getByName() { return { async fetch(url) {
-      if (new URL(url).pathname === '/instagram-dm-store') return Response.json(connection);
+    ADMIN_STATS: { getByName() { return { async fetch(url, init) {
+      if (new URL(url).pathname === '/instagram-dm-store')
+        return Response.json(JSON.parse(init.body).action === 'linked' ? { linked: true } : connection);
       if (new URL(url).pathname === '/instagram-api') return Response.json({
         posts: { provider, account: 1 }, stories: { provider: 'apify', account: 1 },
       });

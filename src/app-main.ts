@@ -1,4 +1,4 @@
-import { instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
+import { instagramDmManagement, instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
 import { handleBillingUpdate, reviewTomanReceipt } from "./billing";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
@@ -21,6 +21,7 @@ type Env = Partial<AdminStatsEnv> & InstagramDmEnv & {
   YOUTUBE_DOWNLOAD_WORKFLOW: Parameters<typeof queueInstagramDm>[0]["YOUTUBE_DOWNLOAD_WORKFLOW"];
   WEB_APP_CONTAINER: DurableObjectNamespace<WebAppContainer>;
   WEBHOOK_SECRET?: string;
+  TOMAN_CARD_NUMBER?: string;
   MEMBERSHIP_CHANNEL?: string;
   INSTAGRAM_SESSIONID?: string;
   INSTAGRAM_CSRFTOKEN?: string;
@@ -144,7 +145,9 @@ export default {
         const toman = update?.callback_query && await reviewTomanReceipt(env, update.callback_query, ADMIN_USER_ID);
         if (toman) return toman;
         const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID);
-        return billing || appWorker.fetch(request, env, ctx);
+        if (billing) return billing;
+        const instagram = update && await instagramDmManagement(env, update);
+        return instagram || appWorker.fetch(request, env, ctx);
       });
     } catch (error) {
       const bandcamp = update && parseBandcampUrl(String(update.message?.text || update.message?.caption || ""));

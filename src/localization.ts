@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import messages from '../locales/messages.json';
 
 export type Language = 'fa' | 'en' | 'ru';
-type LanguageEnv = { ADMIN_STATS?: { getByName(name: string): { fetch(input: string, init?: RequestInit): Promise<Response> } }; BOT_TOKEN?: string; WEBHOOK_SECRET?: string; BILLING_ENABLED?: string };
+type LanguageEnv = { ADMIN_STATS?: { getByName(name: string): { fetch(input: string, init?: RequestInit): Promise<Response> } }; BOT_TOKEN?: string; WEBHOOK_SECRET?: string; BILLING_ENABLED?: string; ZERNIO_API?: string };
 const context = new AsyncLocalStorage<{ language: Language; userId?: number }>();
 export const currentLanguage = (): Language => context.getStore()?.language || 'fa';
 export const presentationLocale = (): string => ({ fa: 'fa-IR', en: 'en-GB', ru: 'ru-RU' })[context.getStore()?.language || 'fa'];
@@ -176,6 +176,12 @@ export async function handleLanguageUpdate(request: Request, env: LanguageEnv): 
         for (const [label, type] of [[title, "bold"], ["/account", "bot_command"], ["/buy", "bot_command"]]) {
           welcome.entities.push({ type, offset: welcome.text.lastIndexOf(label), length: label.length });
         }
+      }
+      if (env.ZERNIO_API?.trim() && message.chat.id === userId) {
+        const label = { fa: "اتصال اینستاگرامت رو مدیریت کن", en: "Manage your Instagram connection",
+          ru: "Управляй подключением Instagram" }[language];
+        welcome.text += `\n\n/instagram · ${label}`;
+        welcome.entities.push({ type: "bot_command", offset: welcome.text.lastIndexOf("/instagram"), length: "/instagram".length });
       }
       const payload = localizePayload({ chat_id: message.chat.id,
         ...(query ? { message_id: message.message_id } : {}),
