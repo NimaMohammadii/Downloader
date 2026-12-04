@@ -2,11 +2,13 @@ import { isAdmin, type AdminStatsEnv } from "./admin";
 import { instagramDmMembershipPrompt } from "./membership";
 import { restrictionNotice, userRestriction } from "./restrictions";
 import { instagramDmStartToken } from "./start-message";
+import { localizePayload } from "./localization";
 
 const ORIGIN = "https://downloader.vexaagent.workers.dev";
 const WEBHOOK = "/instagram/dm/webhook";
 const STORE = "/instagram-dm-store";
 const TARGET_USERNAME = "vexasee.ai";
+const PROFILE_URL = `https://www.instagram.com/${TARGET_USERNAME}/`;
 const TOKEN_MS = 30 * 60_000;
 const oid = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{24}$/i.test(value);
 const tokenId = () => crypto.randomUUID().replace(/-/g, "");
@@ -23,7 +25,7 @@ export type InstagramDm = {
   permalink?: string;
   attachments: { index: number; kind: "photo" | "video" | "unknown" }[];
 };
-type Pairing = { chatId?: number; token?: string; items?: InstagramDm[]; reply?: boolean };
+type Pairing = { chatId?: number; token?: string; accountId?: string; senderId?: string; items?: InstagramDm[]; reply?: boolean };
 export type InstagramDmEnv = Partial<AdminStatsEnv> & { BOT_TOKEN: string; ZERNIO_API?: string; WEBHOOK_SECRET?: string; MEMBERSHIP_CHANNEL?: string };
 type QueueDm = (dm: InstagramDm, chatId: number, replyTo?: number) => Promise<void>;
 type Media = { kind: "photo" | "video"; url: string; width: number; height: number; size: number | null };
@@ -60,13 +62,14 @@ export async function instagramDmStore(request: Request, storage: DurableObjectS
   return Response.json(storage.transactionSync((): Pairing => {
     sql.exec("DELETE FROM ig_dm_pending WHERE expires <= ?", now);
     if (input.action === "replied" && input.token) {
-      sql.exec("UPDATE ig_dm_pair SET replied = 1 WHERE token = ?", input.token);
+      sql.exec("UPDATE ig_dm_pair SET replied = 2 WHERE token = ?", input.token);
       return {};
     }
-    if (input.action === "pair" && input.token && input.chatId) {
+    if ((input.action === "pairing" || input.action === "pair") && input.token && input.chatId) {
       const row = sql.exec<{ account: string; sender: string; chat: number | null }>(
         "SELECT account,sender,chat FROM ig_dm_pair WHERE token = ? AND expires > ?", input.token, now).toArray()[0];
       if (!row || row.account !== active?.accountId || (row.chat !== null && row.chat !== input.chatId)) return {};
+      if (input.action === "pairing") return { accountId: row.account, senderId: row.sender };
       sql.exec("UPDATE ig_dm_pair SET chat = ? WHERE account = ? AND sender = ?", input.chatId, row.account, row.sender);
       const items = sql.exec<{ dm: string }>("SELECT dm FROM ig_dm_pending WHERE account = ? AND sender = ? ORDER BY rowid",
         row.account, row.sender).toArray().map(row => JSON.parse(row.dm) as InstagramDm);
@@ -84,7 +87,7 @@ export async function instagramDmStore(request: Request, storage: DurableObjectS
       dm.accountId, dm.senderId, token, now + TOKEN_MS);
     sql.exec("INSERT OR IGNORE INTO ig_dm_pending VALUES (?,?,?,?,?)",
       dm.accountId, dm.senderId, dm.messageId, now + TOKEN_MS, JSON.stringify(dm));
-    return { token, reply: newToken || !row.replied };
+    return { token, reply: newToken || row.replied !== 2 };
   }));
 }
 
@@ -96,6 +99,39 @@ async function api(env: InstagramDmEnv, path: string, options: RequestInit = {})
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error(`IG_DM_ZERNIO_${response.status}`);
   return response.json();
+}
+
+async function instagramFollower(env: InstagramDmEnv, accountId: string, senderId: string): Promise<boolean | null> {
+  if (!env.ZERNIO_API?.trim()) return null;
+  try {
+    const result = await json<{ isFollower?: boolean | null }>(await api(env,
+      `/accounts/${encodeURIComponent(accountId)}/follow-status/${encodeURIComponent(senderId)}?refresh=true`));
+    return typeof result.isFollower === "boolean" ? result.isFollower : null;
+  } catch (error) {
+    console.warn("Instagram DM follow check failed", {
+      code: error instanceof Error && /^IG_DM_ZERNIO_\d{3}$/.test(error.message) ? error.message : "REQUEST_FAILED",
+    });
+    return null;
+  }
+}
+
+const followButton = { type: "url", title: `Follow @${TARGET_USERNAME}`, url: PROFILE_URL };
+
+async function replyToInstagramDm(env: InstagramDmEnv, dm: InstagramDm, message: string,
+  buttons: { type: string; title: string; url: string }[], idempotencyKey?: string): Promise<void> {
+  await json(await api(env, `/inbox/conversations/${encodeURIComponent(dm.conversationId)}/messages`, {
+    method: "POST", headers: idempotencyKey ? { "idempotency-key": idempotencyKey } : undefined,
+    body: JSON.stringify({ accountId: dm.accountId, message, buttons }),
+  }));
+}
+
+function followPrompt(follows: false | null): Record<string, unknown> {
+  return follows === false ? {
+    text: "اول @vexasee.ai رو فالو کن. بعد لینک اتصال رو دوباره باز کن یا پست رو دوباره در دایرکت بفرست.",
+    reply_markup: { inline_keyboard: [[{ text: "باز کردن پیج اینستاگرام", url: PROFILE_URL }]] },
+  } : {
+    text: "فعلاً نتونستم فالو بودنت رو بررسی کنم. چند لحظه دیگه لینک اتصال رو دوباره باز کن یا پست رو دوباره در دایرکت بفرست.",
+  };
 }
 
 async function webhookKey(env: InstagramDmEnv): Promise<string> {
@@ -234,12 +270,10 @@ export async function instagramDmRequest(request: Request, env: InstagramDmEnv, 
     else if (route.token && route.reply) {
       const bot = await json<{ result: { username: string } }>(await telegram(env, "getMe"));
       if (!/^[A-Za-z0-9_]{5,32}$/.test(bot.result.username)) throw new Error("IG_DM_BOT");
-      const reply = await api(env, `/inbox/conversations/${encodeURIComponent(dm.conversationId)}/messages`, {
-        method: "POST", headers: { "idempotency-key": `ig-dm-link-${route.token}` },
-        body: JSON.stringify({ accountId: dm.accountId,
-          message: `برای دریافت فایل، ربات تلگرام را باز کن و Start بزن:\nhttps://t.me/${bot.result.username}?start=igdm_${route.token}` }),
-      });
-      await json(reply);
+      await replyToInstagramDm(env, dm,
+        "Send Instagram posts and reels to Telegram\n\n1. Follow @vexasee.ai.\n2. Tap Connect Telegram, then tap Start in the bot.\n3. Share a post or reel in this chat. The bot will send the download to your Telegram chat.",
+        [followButton, { type: "url", title: "Connect Telegram", url: `https://t.me/${bot.result.username}?start=igdm_${route.token}` }],
+        `ig-dm-connect-${route.token}`);
       await store(env, "replied", { token: route.token });
     }
     return Response.json({ ok: true });
@@ -257,9 +291,16 @@ export async function instagramDmStart(env: InstagramDmEnv, message: { text?: st
   const chatId = message.chat.id;
   if (!env.ZERNIO_API?.trim() || !env.WEBHOOK_SECRET || chatId <= 0 || !Number.isSafeInteger(chatId) || chatId !== message.from?.id)
     return Response.json({ ok: true });
-  const route = await store<Pairing>(env, "pair", { token, chatId });
-  const connection = await store<Connection | null>(env, "connection");
-  const items = route.items?.filter(dm => dm.accountId === connection?.accountId) ?? [];
+  const pairing = await store<Pairing>(env, "pairing", { token, chatId });
+  if (pairing.accountId && pairing.senderId) {
+    const follows = await instagramFollower(env, pairing.accountId, pairing.senderId);
+    if (follows !== true) {
+      await telegram(env, "sendMessage", localizePayload({ chat_id: chatId, ...followPrompt(follows) }));
+      return Response.json({ ok: true });
+    }
+  }
+  const route = pairing.accountId && pairing.senderId ? await store<Pairing>(env, "pair", { token, chatId }) : {};
+  const items = route.items ?? [];
   for (const dm of items) await queue(dm, chatId, message.message_id);
   if (!items.length) await telegram(env, "sendMessage", { chat_id: chatId, text: route.chatId
     ? "اینستاگرام و تلگرام وصل‌اند. پست را دوباره در دایرکت بفرست."
@@ -267,9 +308,18 @@ export async function instagramDmStart(env: InstagramDmEnv, message: { text?: st
   return Response.json({ ok: true });
 }
 
-export async function instagramDmDeliveryGate(env: InstagramDmEnv, userId: number): Promise<Record<string, unknown> | null> {
+export async function instagramDmDeliveryGate(env: InstagramDmEnv, userId: number, dm: InstagramDm): Promise<Record<string, unknown> | null> {
   const restriction = await userRestriction(env, userId);
   if (restriction.restricted) return restrictionNotice(restriction);
+  const connection = await store<Connection | null>(env, "connection");
+  if (connection?.accountId !== dm.accountId) return followPrompt(null);
+  const follows = await instagramFollower(env, dm.accountId, dm.senderId);
+  if (follows !== true) {
+    if (follows === false) await replyToInstagramDm(env, dm,
+      "Follow @vexasee.ai to use downloads from this chat. Once you've followed, share the post or reel here again.",
+      [followButton]).catch(() => console.warn("Instagram DM follow prompt unavailable"));
+    return followPrompt(follows);
+  }
   return instagramDmMembershipPrompt(env, userId);
 }
 

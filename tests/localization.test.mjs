@@ -116,11 +116,13 @@ test('the production webhook queues a pending Instagram DM from its Start link',
  const getByName=f.env.ADMIN_STATS.getByName;
  f.env.ADMIN_STATS.getByName=name=>name==='instagram-dm'?{async fetch(url,init){
   const body=JSON.parse(init.body);
-  if(body.action==='connection')return Response.json({accountId:dm.accountId});
+  if(body.action==='pairing')return Response.json({accountId:dm.accountId,senderId:dm.senderId});
   assert.deepEqual(body,{action:'pair',token,chatId:42});
   return Response.json({chatId:42,items:[dm]});
  }}:getByName(name);
- globalThis.fetch=async()=>Response.json({ok:true,result:{message_id:900}});
+ globalThis.fetch=async url=>new URL(url).pathname.includes('/follow-status/')
+  ? Response.json({isFollower:true})
+  : Response.json({ok:true,result:{message_id:900}});
  try{
   const response=await api.worker.fetch(f.request({message:{message_id:17,chat:{id:42},from:{id:42},text:'/start@FixtureBot igdm_'+token}}),f.env,{});
   assert.equal(response.status,200);

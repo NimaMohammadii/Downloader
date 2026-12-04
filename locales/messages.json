@@ -5376,6 +5376,16 @@
     "ru": "⬇️ Готовлю файл из Instagram Direct…"
   },
   {
+    "fa": "اول @vexasee.ai رو فالو کن. بعد لینک اتصال رو دوباره باز کن یا پست رو دوباره در دایرکت بفرست.",
+    "en": "Follow @vexasee.ai first. Then open the connection link again or share the post in Instagram Direct again.",
+    "ru": "Сначала подпишись на @vexasee.ai. Затем снова открой ссылку для подключения или отправь пост в Instagram Direct ещё раз."
+  },
+  {
+    "fa": "فعلاً نتونستم فالو بودنت رو بررسی کنم. چند لحظه دیگه لینک اتصال رو دوباره باز کن یا پست رو دوباره در دایرکت بفرست.",
+    "en": "I couldn’t verify your follow status just now. In a moment, try opening the connection link or sharing the post in Instagram Direct again.",
+    "ru": "Пока не удалось проверить подписку. Попробуй чуть позже открыть ссылку для подключения или снова отправить пост в Instagram Direct."
+  },
+  {
     "fa": "دریافت یا ارسال فایل دایرکت کامل نشد.",
     "en": "The Direct file could not be fetched or delivered.",
     "ru": "Не удалось получить или отправить файл из Direct."

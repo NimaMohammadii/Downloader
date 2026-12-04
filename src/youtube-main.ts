@@ -1270,7 +1270,7 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
   private async runInstagramDm(job: YoutubeDownloadJob, step: WorkflowStep): Promise<void> {
     const dm = job.instagramDm!;
     const allowed = await step.do("check Instagram Direct download access", { retries: { limit: 0, delay: "1 second" } }, async () => {
-      const prompt = await instagramDmDeliveryGate(this.env, job.userId);
+      const prompt = await instagramDmDeliveryGate(this.env, job.userId, dm);
       if (!prompt) return true;
       await safeTelegramCall(this.env.BOT_TOKEN, "sendMessage", { chat_id: job.chatId, ...prompt }, job.language);
       return false;

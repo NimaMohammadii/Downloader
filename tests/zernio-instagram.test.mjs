@@ -9,7 +9,7 @@ const bundle = await build({ entryPoints: ['src/zernio-instagram.ts'], bundle: t
     b.onResolve({ filter: /^\.\/(admin|membership|restrictions)$/ }, args => ({ path: args.path, namespace: 'stub' }));
     b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const isAdmin = (_env, id) => id === 41; export const instagramDmMembershipPrompt = async () => null; export const userRestriction = async () => ({ restricted: false }); export const restrictionNotice = () => ({});' }));
   } }] });
-const { instagramDmPanel, instagramDmRequest, instagramDmStart, instagramDmStore, resolveInstagramDm } =
+const { instagramDmPanel, instagramDmRequest, instagramDmStart, instagramDmStore, resolveInstagramDm, instagramDmDeliveryGate } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const origin = 'https://downloader.vexaagent.workers.dev';
 const webhook = origin + '/instagram/dm/webhook';
@@ -22,7 +22,7 @@ const sign = (key, message) => createHmac('sha256', key).update(message).digest(
 function fixture() {
   const values = new Map(), db = new DatabaseSync(':memory:'), sent = [], queued = [], requests = [];
   const originalFetch = globalThis.fetch;
-  let failReply = false;
+  let failReply = false, follows = true;
   const storage = {
     async get(key) { return values.get(key); },
     async put(key, value) { values.set(key, value); },
@@ -52,6 +52,10 @@ function fixture() {
       permissions: { optional: [{ scope: 'instagram_business_manage_messages', granted: true }] } });
     if (path === '/api/v1/webhooks/settings' && opts?.method === 'POST') return Response.json({ success: true });
     if (path === '/api/v1/webhooks/settings') return Response.json({ webhooks: [{ _id: 'b'.repeat(24), url: 'https://other.invalid/webhook' }] });
+    if (path.startsWith(`/api/v1/accounts/${accountId}/follow-status/`)) {
+      assert.equal(url.searchParams.get('refresh'), 'true');
+      return Response.json({ isFollower: follows });
+    }
     if (path.endsWith('/getMe')) return Response.json({ result: { username: 'FixtureBot' } });
     if (path.endsWith('/attachments/0')) {
       assert.equal(opts.redirect, 'manual');
@@ -87,6 +91,7 @@ function fixture() {
   const pair = (token, chatId, from = chatId) =>
     instagramDmStart(env, { chat: { id: chatId }, from: { id: from }, message_id: 17, text: '/start igdm_' + token }, queue);
   return { env, requests, values, sent, queued, event, receive, pair, activate: () => values.set('connection', connection),
+    followStatus: value => { follows = value; },
     failReply: () => { failReply = true; }, close() { globalThis.fetch = originalFetch; db.close(); } };
 }
 
@@ -120,7 +125,11 @@ test('only signed messages for the selected account are paired and a second Tele
     await f.receive(f.event('one'));
     await f.receive(f.event('two'));
     assert.equal(f.sent.length, 1);
-    const token = f.sent[0].message.match(/igdm_([a-f0-9]{32})/)[1];
+    assert.match(f.sent[0].message, /1\. Follow @vexasee\.ai\./);
+    assert.match(f.sent[0].message, /2\. Tap Connect Telegram/);
+    assert.doesNotMatch(f.sent[0].message, /https:\/\//);
+    assert.deepEqual(f.sent[0].buttons.map(button => button.title), ['Follow @vexasee.ai', 'Connect Telegram']);
+    const token = f.sent[0].buttons[1].url.match(/igdm_([a-f0-9]{32})/)[1];
     await f.pair(token, 111, 222);
     assert.equal(f.queued.length, 0);
     await f.pair(token, 111);
@@ -134,7 +143,36 @@ test('only signed messages for the selected account are paired and a second Tele
   } finally { f.close(); }
 });
 
-test('Direct reels use the saved session once after a provider failure and send only proven public media', async () => {
+test('only a verified follower may claim a connection or download from a linked Direct account', async () => {
+  const f = fixture();
+  try {
+    f.activate();
+    f.followStatus(false);
+    await f.receive(f.event('first', 8192));
+    const token = f.sent[0].buttons[1].url.match(/igdm_([a-f0-9]{32})/)[1];
+    await f.pair(token, 111);
+    assert.equal(f.queued.length, 0);
+    assert.match(f.requests.at(-1).body.text, /فالو کن/);
+    f.followStatus(null);
+    await f.pair(token, 111);
+    assert.equal(f.queued.length, 0);
+    assert.match(f.requests.at(-1).body.text, /نتونستم فالو بودنت رو بررسی کنم/);
+    f.followStatus(true);
+    await f.pair(token, 222);
+    assert.equal(f.queued[0][1], 222);
+    const [dm] = f.queued[0];
+    assert.equal(await instagramDmDeliveryGate(f.env, 222, dm), null);
+    assert.ok(f.requests.some(r => r.path === `/api/v1/accounts/${accountId}/follow-status/8192`));
+    f.followStatus(false);
+    assert.match((await instagramDmDeliveryGate(f.env, 222, dm)).text, /فالو کن/);
+    assert.match(f.sent.at(-1).message, /Follow @vexasee\.ai/);
+    assert.deepEqual(f.sent.at(-1).buttons, [{ type: 'url', title: 'Follow @vexasee.ai', url: 'https://www.instagram.com/vexasee.ai/' }]);
+    f.followStatus(null);
+    assert.match((await instagramDmDeliveryGate(f.env, 222, dm)).text, /نتونستم فالو بودنت رو بررسی کنم/);
+  } finally { f.close(); }
+});
+
+test('Direct download workflows check the follow before trying providers and restrict the session fallback to public media', async () => {
   const { outputFiles } = await build({ entryPoints: ['src/youtube-main.ts'], bundle: true, write: false,
     format: 'esm', platform: 'node', plugins: [{ name: 'workflow-runtime', setup(b) {
       b.onResolve({ filter: /^(cloudflare:workers|@cloudflare\/containers)$/ }, args => ({ path: args.path, namespace: 'stub' }));
@@ -160,14 +198,19 @@ test('Direct reels use the saved session once after a provider failure and send 
   };
   const originalFetch = globalThis.fetch;
   try {
-    for (const [selectedProvider, isPrivate] of [
+    for (const [selectedProvider, isPrivate, isFollower = true] of [
       ['brightdata', false], ['apify', false], ['brightdata', true], ['brightdata', undefined],
+      ['brightdata', false, false], ['brightdata', false, null],
     ]) {
       provider = selectedProvider;
       const attempts = [], sent = [];
       globalThis.fetch = async (target, opts) => {
         const url = new URL(target);
-        if (url.hostname === 'zernio.com') return new Response(null, { status: 404 });
+        if (url.hostname === 'zernio.com') {
+          if (url.pathname.includes('/follow-status/')) return Response.json({ isFollower });
+          if (url.pathname.endsWith('/messages')) return Response.json({ success: true });
+          return new Response(null, { status: 404 });
+        }
         if (url.hostname === 'api.brightdata.com') {
           attempts.push('brightdata');
           return Response.json([{ error: 'Page unavailable', error_code: 'dead_page' }]);
@@ -192,8 +235,8 @@ test('Direct reels use the saved session once after a provider failure and send 
         url: permalink, instagramDm: { accountId, senderId: 'sender', conversationId: 'conversation',
           messageId: 'reel', permalink, attachments: [{ index: 0, kind: 'video' }] } } },
       { do: (_name, options, execute) => (execute ?? options)() });
-      assert.deepEqual(attempts, [provider, 'session']);
-      assert.deepEqual(sent.map(send => [send.chat_id, send.video]), isPrivate === false ? [[42, media]] : []);
+      assert.deepEqual(attempts, isFollower === true ? [provider, 'session'] : []);
+      assert.deepEqual(sent.map(send => [send.chat_id, send.video]), isFollower === true && isPrivate === false ? [[42, media]] : []);
     }
   } finally { globalThis.fetch = originalFetch; }
 });
