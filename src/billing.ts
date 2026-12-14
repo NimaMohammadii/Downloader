@@ -1,5 +1,5 @@
 import { currentLanguage, userLanguage, type Language } from "./localization";
-import { MAX_EXTRA_HOURS, MAX_TOMAN_HOURS, PLAN_STARS, PLAN_TOMAN,
+import { MAX_EXTRA_HOURS, MAX_TOMAN_HOURS, PLAN_TOMAN,
   SUBTITLE_HOUR_STARS, SUBTITLE_HOUR_TOMAN, type BillingAccount } from "./billing-store";
 
 type BillingEnv = { BILLING_ENABLED?: string; TOMAN_CARD_NUMBER?: string; BOT_TOKEN: string; ADMIN_STATS?: {
@@ -21,7 +21,7 @@ const messages = {
   fa: {
     pro: "اشتراک نامحدود", subtitle: "زمان زیرنویسی که برات مونده",
     account: "حساب من", back: "‹ برگشت", unlimited: "حجم دانلودت نامحدوده",
-    buy: "اشتراک نامحدود بگیر", extra: "زمان زیرنویس اضافه کن", pay: "پرداخت با استارز",
+    buy: "خرید اشتراک", extra: "زمان زیرنویس اضافه کن", pay: "پرداخت با استارز",
     support: "کمک برای پرداخت", paid: "✔️ پرداختت انجام شد و خریدت رو ثبت کردم",
     stale: "این پرداخت دیگه معتبر نیست\nیه پرداخت تازه شروع کن",
     down: "یه مشکلی پیش اومد\nچند لحظه دیگه دوباره امتحان کن",
@@ -29,7 +29,7 @@ const messages = {
     privateBuy: "برای خرید، توی چت خصوصی ربات /buy رو بفرست",
     needPlan: "اگه می‌خوای روی ویدیو زیرنویس بذاری، اول اشتراک رو فعال کن",
     noTime: "زمان زیرنویست برای این ویدیو کمه\nاز دکمهٔ پایین می‌تونی زمان اضافه بگیری",
-    planDesc: "۳۰ روز دانلود بدون سقف حجمی روزانه\nدانلود از Pornhub\n۱ ساعت زیرنویس هوش مصنوعی",
+    planDesc: "۳۰ روز دانلود بدون سقف حجمی روزانه\n۱ ساعت زیرنویس هوش مصنوعی",
     chooseHours: "با + و − تعداد ساعت‌ها رو انتخاب کن",
     extraDesc: "زمان زیرنویست با اشتراک فعال قابل استفاده‌ست",
     hours: "ساعت زیرنویس", forwarded: "پیامت رو برای پشتیبانی فرستادم",
@@ -42,7 +42,7 @@ const messages = {
   en: {
     pro: "Unlimited plan", subtitle: "Subtitle time you’ve got left",
     account: "My account", back: "‹ Back", unlimited: "Your downloads are unlimited",
-    buy: "Get unlimited", extra: "Add subtitle time", pay: "Pay with Stars",
+    buy: "Buy subscription", extra: "Add subtitle time", pay: "Pay with Stars",
     support: "Payment help", paid: "✔️ Payment went through\nI’ve recorded your purchase",
     stale: "This payment link has expired\nStart a fresh payment",
     down: "Something went wrong\nGive it another try in a moment",
@@ -50,7 +50,7 @@ const messages = {
     privateBuy: "To subscribe, send /buy in a private chat with the bot",
     needPlan: "Get a subscription first to add AI subtitles to your videos",
     noTime: "You’re a little short on subtitle time for this video\nTap below to add more",
-    planDesc: "30 days of downloads with no daily data limit\nPornhub downloads\n1 hour of AI subtitles",
+    planDesc: "30 days of downloads with no daily data limit\n1 hour of AI subtitles",
     chooseHours: "Use + and − to pick how many hours you want",
     extraDesc: "Use your subtitle time with an active subscription",
     hours: "subtitle hours", forwarded: "I sent your message to support",
@@ -63,7 +63,7 @@ const messages = {
   ru: {
     pro: "Безлимит", subtitle: "Осталось времени для субтитров",
     account: "Мой аккаунт", back: "‹ Назад", unlimited: "Скачивай без лимита",
-    buy: "Подключить безлимит", extra: "Добавить время для субтитров", pay: "Оплатить звёздами",
+    buy: "Купить подписку", extra: "Добавить время для субтитров", pay: "Оплатить звёздами",
     support: "Помощь с оплатой", paid: "✔️ Оплата прошла\nПокупка записана",
     stale: "Срок оплаты истёк\nПопробуй начать оплату заново",
     down: "Что-то пошло не так\nПопробуй ещё раз чуть позже",
@@ -71,7 +71,7 @@ const messages = {
     privateBuy: "Чтобы подключить подписку, отправь /buy в личном чате с ботом",
     needPlan: "Чтобы добавить ИИ-субтитры к видео, сначала подключи подписку",
     noTime: "Для этого видео не хватает времени субтитров\nНажми кнопку ниже, чтобы добавить время",
-    planDesc: "30 дней загрузок без суточного лимита\nЗагрузки с Pornhub\n1 час ИИ-субтитров",
+    planDesc: "30 дней загрузок без суточного лимита\n1 час ИИ-субтитров",
     chooseHours: "Выбери количество часов кнопками + и −",
     extraDesc: "Время для субтитров доступно с активной подпиской",
     hours: "ч субтитров", forwarded: "Я передал твоё сообщение в поддержку",
@@ -82,9 +82,13 @@ const messages = {
     receiptOwner: "Проверять чеки может только владелец бота",
   },
 } as const;
+const paymentCard = (env: BillingEnv, language: Language) =>
+  language === "fa" && /^\d{16}$/.test(env.TOMAN_CARD_NUMBER || "") ? env.TOMAN_CARD_NUMBER : undefined;
+const planPrompt = (env: BillingEnv, language: Language, issue: "quota" | "needPlan") =>
+  messages[language][issue] + (paymentCard(env, language) ? "\nپرداخت به تومان هم امکان‌پذیره." : "");
 const purchaseButton = (language: Language, extra: boolean) => ({ inline_keyboard: [[extra
   ? { text: messages[language].extra, callback_data: "billing:hours:1" }
-  : { text: `${messages[language].buy} · ⭐ ${PLAN_STARS}`, callback_data: "billing:plan" }]] });
+  : { text: messages[language].buy, callback_data: "billing:plan" }]] });
 export const billingEnabled = (env: { BILLING_ENABLED?: string }) => env.BILLING_ENABLED === "1";
 const newId = () => crypto.randomUUID().replace(/-/g, "");
 const paymentEmoji: Record<string, string> = {
@@ -186,7 +190,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
   let data = callback?.data || "";
   const language = currentLanguage();
   const labels = messages[language];
-  const card = language === "fa" && /^\d{16}$/.test(env.TOMAN_CARD_NUMBER || "") ? env.TOMAN_CARD_NUMBER : undefined;
+  const card = paymentCard(env, language);
   const photo = message?.photo?.at(-1);
   const receipt = photo || message?.document;
   if (!checkout && !transfer && (!billingEnabled(env) || !entry && !data.startsWith("billing:") && !(card && receipt))) return null;
@@ -267,7 +271,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
     if (entry === "account" || data === "billing:account") {
       const account = await billingAction<BillingAccount>(env, id, { op: "account" });
       const active = account.expires > Date.now();
-      const usage = active ? labels.unlimited : labels.quota;
+      const usage = active ? labels.unlimited : planPrompt(env, language, "quota");
       await menu(`${labels.account}\n\n${usage}\n${labels.subtitle} · ${subtitleTime(account.seconds, language)}`, [
         ...purchaseButton(language, false).inline_keyboard,
         ...(active ? purchaseButton(language, true).inline_keyboard : []),
@@ -296,7 +300,7 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
         const kind = units ? "hours" : "plan";
         const order = await billingAction<BillingReply>(env, id, { op: "order", id: orderId, kind, hours });
         if (!order.ok) {
-          await menu(`${labels.pro}\n\n${labels.needPlan}`, [...purchaseButton(language, false).inline_keyboard, [back()]]);
+          await menu(`${labels.pro}\n\n${planPrompt(env, language, "needPlan")}`, [...purchaseButton(language, false).inline_keyboard, [back()]]);
         } else {
           const title = kind === "plan" ? labels.pro : `${hours} ${labels.hours}`;
           const description = kind === "plan" ? labels.planDesc : labels.extraDesc;
@@ -361,7 +365,7 @@ export async function reviewTomanReceipt(env: BillingEnv, callback: NonNullable<
 export async function billingNotice(env: BillingEnv, id: number, language: Language,
   issue: "quota" | "needPlan" | "noTime" | "down", chatId = id): Promise<void> {
   const labels = messages[language];
-  let text: string = labels[issue];
+  let text: string = issue === "quota" || issue === "needPlan" ? planPrompt(env, language, issue) : labels[issue];
   let reply_markup;
   if (chatId === id && issue !== "down") reply_markup = purchaseButton(language, issue === "noTime");
   if (chatId !== id && issue === "quota") {

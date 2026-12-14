@@ -87,6 +87,8 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
     assert.equal((await f.action({ op: 'toman-current' })), null);
     setFixtureLanguage('fa');
     await command();
+    assert.doesNotMatch(sent.at(-1).body.text, /pornhub/i);
+    assert.match(sent.at(-1).body.reply_markup.inline_keyboard[0][0].text, /150/);
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[1][0].callback_data, 'billing:bank:plan:1');
     await click('billing:bank:plan:1');
     assert.equal(sent.at(-1).method, 'editMessageText');
@@ -261,6 +263,17 @@ test('purchase and account commands open private menus, while navigation edits t
     id: 'click', from: { id: 42 }, data, message: { message_id: 8, chat: { id: 42 } },
   } }, 900);
   try {
+    await billingNotice(f.env, 42, 'fa', 'quota');
+    assert.doesNotMatch(sent.at(-1).body.text, /تومان/);
+    f.env.TOMAN_CARD_NUMBER = '0000000000000000';
+    await billingNotice(f.env, 42, 'fa', 'quota');
+    assert.match(sent.at(-1).body.text, /پرداخت به تومان/);
+    assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].text, 'خرید اشتراک');
+    await click('billing:plan');
+    assert.doesNotMatch(sent.at(-1).body.text, /pornhub/i);
+    assert.match(sent.at(-1).body.reply_markup.inline_keyboard[0][0].text, /150/);
+    assert.match(sent.at(-1).body.reply_markup.inline_keyboard[1][0].text, /۴۰۰٬۰۰۰ تومان/);
+    delete f.env.TOMAN_CARD_NUMBER;
     await billingNotice(f.env, 42, 'fa', 'quota');
     assert.match(sent.at(-1).body.text, /اشتراک فعال/);
     assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard.map(row => row.map(b => b.callback_data)), [['billing:plan']]);
