@@ -270,7 +270,7 @@ test('/start asks for a language first, then replaces that same picker with the 
    assert.ok(!welcome.text.includes('💜'));
    const formatted = type => welcome.entities.filter(entity => entity.type === type)
      .map(entity => welcome.text.slice(entity.offset, entity.offset + entity.length));
-   assert.ok(formatted('bold').includes({fa:'اشتراک و سهمیه',en:'Plan and allowance',ru:'Подписка и лимиты'}[language]));
+   assert.ok(formatted('bold').includes({fa:'اشتراک',en:'Subscription',ru:'Подписка'}[language]));
    assert.deepEqual(formatted('bot_command'), ['/account', '/buy']);
    assert.ok(welcome.entities.some(entity => entity.custom_emoji_id === '5431505596316665041' &&
      welcome.text.slice(entity.offset, entity.offset + entity.length) === '👑'));

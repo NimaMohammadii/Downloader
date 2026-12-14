@@ -9,7 +9,7 @@ const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/b
     plugin.onResolve({ filter: /^\.\/localization$/ }, args => ({ path: args.path, namespace: 'stub' }));
     plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'let language="fa"; export const setFixtureLanguage=value=>{language=value}; export const currentLanguage=()=>language; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
   } }] });
-const { billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt, setFixtureLanguage } =
+const { blockUnpaidDownload, checkWebAccess, billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt, setFixtureLanguage } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 function fixture() {
@@ -41,22 +41,19 @@ function fixture() {
 const key = (n) => n.toString(16).padStart(32, '0');
 const hold = (id, kind, amount) => ({ op: 'hold', id: key(id), kind, amount });
 
-test('one 200 MB quota across sources, with atomic reservations, actual delivery and Tehran midnight', async () => {
-  const f = fixture();
+test('no free downloads, including after midnight and after expiry', async () => {
+  const f = fixture(), clock = Date.now;
   let now = Date.parse('2026-12-03T20:29:00Z');
-  const clock = Date.now;
   Date.now = () => now;
   try {
-    assert.equal((await f.action(hold(1, 'bytes', 150_000_000))).ok, true);
-    assert.equal((await f.action(hold(2, 'bytes', 50_000_001))).ok, false);
-    await f.action({ op: 'use', id: key(1), amount: 140_000_000 });
-    assert.equal((await f.action({ op: 'account' })).bytes, 60_000_000);
-    assert.equal((await f.action(hold(2, 'bytes', 60_000_000))).ok, true);
-    await f.action({ op: 'release', id: key(2) });
-    assert.equal((await f.action({ op: 'account' })).bytes, 60_000_000);
-    assert.equal((await f.action({ op: 'account' }, 43)).bytes, 200_000_000);
+    assert.equal((await f.action(hold(1, 'bytes', 1))).ok, false);
     now += 60_000;
-    assert.equal((await f.action({ op: 'account' })).bytes, 200_000_000);
+    assert.equal((await f.action(hold(2, 'bytes', 1))).ok, false);
+    await f.action({op:'order', kind:'plan', id:key(3)});
+    await f.action({op:'paid', stars:150, charge:'paid', id:key(3)});
+    assert.equal((await f.action(hold(4, 'bytes', 1))).unlimited, true);
+    now += 30 * 86400_000;
+    assert.equal((await f.action(hold(5, 'bytes', 1))).ok, false);
   } finally { Date.now = clock; f.close(); }
 });
 
@@ -94,7 +91,7 @@ test('Persian bank transfers use a copy button, send the receipt only to the own
     await click('billing:bank:plan:1');
     assert.equal(sent.at(-1).method, 'editMessageText');
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].copy_text.text, f.env.TOMAN_CARD_NUMBER);
-    assert.match(sent.at(-1).body.text, /۲۳۰٬۰۰۰ تومان/);
+    assert.match(sent.at(-1).body.text, /۴۰۰٬۰۰۰ تومان/);
     assert.match(sent.at(-1).body.text, /بعد از تأیید، اشتراکت فعال می‌شه/);
     assert.doesNotMatch(sent.at(-1).body.text, /ادمین|\./);
     const bankMenu = sent.at(-1).body;
@@ -166,19 +163,19 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
   try {
     await click('billing:plan');
     const plan = sent.findLast(call => call.method === 'createInvoiceLink').body;
-    assert.equal(plan.prices[0].amount, 60);
+    assert.equal(plan.prices[0].amount, 150);
     assert.equal(sent.at(-1).method, 'editMessageText');
     assert.equal(sent.at(-1).body.message_id, 6);
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/$test');
-    const terms = { currency: 'XTR', total_amount: 60, invoice_payload: plan.payload };
+    const terms = { currency: 'XTR', total_amount: 150, invoice_payload: plan.payload };
     const checkout = (from, total_amount) => handleBillingUpdate(f.env, {
       pre_checkout_query: { ...terms, id: 'pre', from: { id: from }, total_amount },
     }, 900);
-    await checkout(43, 60);
+    await checkout(43, 150);
     assert.equal(sent.at(-1).body.ok, false);
     await checkout(42, 50);
     assert.equal(sent.at(-1).body.ok, false);
-    await checkout(42, 60);
+    await checkout(42, 150);
     assert.equal(sent.at(-1).body.ok, true);
     assert.equal(await payment(terms, 43, 'other-charge'), null);
     await payment(terms, 42, 'plan-charge');
@@ -205,21 +202,27 @@ test('Stars invoices grant only the buyer one plan hour and exact extra hours, o
     await f.action({ op: 'account' }, 43);
     f.dbs.get('billing:43').prepare("INSERT INTO billing_purchases(id,kind,hours,stars,created) VALUES (?,'plan',1,47,?)")
       .run(key(47), Date.now());
+    assert.equal((await f.action({op:'checkout',id:key(47),stars:47},43)).ok,false);
     const oldInvoice = { currency: 'XTR', total_amount: 47, invoice_payload: 'bd1:43:' + key(47) };
     await payment(oldInvoice, 43, 'old-price-charge');
     assert.equal((await f.action({ op: 'account' }, 43)).seconds, 3600);
   } finally { globalThis.fetch = fetch; f.close(); }
 });
 
-test('Worker sends cannot consume allowance on a definitive failed delivery', async () => {
-  const f = fixture();
+test('cached sends require an active subscription even for tiny files', async () => {
+  const f = fixture(), original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ok:true,result:true});
   try {
-    const send = (size, callback) => sendWithinAllowance(f.env, 42, size, callback, v => v.size);
-    await assert.rejects(send(150_000_000, async () => { throw new Error('test delivery failed'); }), /test delivery failed/);
-    assert.equal((await f.action({ op: 'account' })).bytes, 200_000_000);
-    await send(150_000_000, async () => ({ size: 145_000_000 }));
-    assert.equal((await f.action({ op: 'account' })).bytes, 55_000_000);
-  } finally { f.close(); }
+    const update = {message:{from:{id:42},chat:{id:42}}};
+    assert.equal((await blockUnpaidDownload(f.env,update)).status,200);
+    const send = callback => sendWithinAllowance(f.env, 42, 1, callback, v => v.size);
+    await assert.rejects(send(() => assert.fail('inactive delivery')), /BILLING_DOWNLOAD_ALLOWANCE/);
+    await f.action({op:'order', kind:'plan', id:key(4)});
+    await f.action({op:'paid', stars:150, charge:'paid', id:key(4)});
+    assert.equal(await blockUnpaidDownload(f.env,update),null);
+    await assert.rejects(send(async () => { throw new Error('test delivery failed'); }), /test delivery failed/);
+    assert.deepEqual(await send(async () => ({size:1})), {size:1});
+  } finally { globalThis.fetch = original; f.close(); }
 });
 
 test('a receipt submitted before checkout closed can still be approved once by the owner', async () => {
@@ -245,27 +248,26 @@ test('a receipt submitted before checkout closed can still be approved once by t
   } finally { globalThis.fetch = originalFetch; f.close(); }
 });
 
-test('spending the last bytes sends one purchase prompt, while a reservation alone does not', async () => {
-  const f = fixture(), sent = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_target, options) => {
-    sent.push(JSON.parse(options.body));
-    return Response.json({ ok: true });
-  };
+test('web access requires a one-use login link and ends on refund', async () => {
+  const f = fixture();
+  const request = (path, cookie='') => checkWebAccess(new Request('https://test/web/'+path,{headers:{cookie}}), f.env);
   try {
-    const notice = { language: 'fa', chatId: 42 };
-    const a = await f.action(hold(1, 'bytes', 100_000_000));
-    const b = await f.action(hold(2, 'bytes', 100_000_000));
-    await finishUsage(f.env, 42, a.id, 'use', 100_000_000, notice);
-    assert.equal(sent.length, 0);
-    await finishUsage(f.env, 42, b.id, 'use', 100_000_000, notice);
-    await finishUsage(f.env, 42, b.id, 'use', 100_000_000, notice);
-    assert.equal(sent.length, 1);
-    assert.match(sent[0].text, /حجم رایگان امروزت تموم شد/);
-    assert.equal(sent[0].reply_markup.inline_keyboard[0][0].callback_data, 'billing:plan');
-    await assert.rejects(sendWithinAllowance(f.env, 42, 1, () => assert.fail('quota must block delivery'), () => 1));
-    assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data, 'billing:plan');
-  } finally { globalThis.fetch = originalFetch; f.close(); }
+    for (const path of ['api/metadata','api/start','api/watch','file','stream','subtitle'])
+      assert.equal((await request(path)).status,403);
+    const link = {op:'web-link', id:key(7)};
+    assert.equal((await f.action(link)).ok,false);
+    await f.action({op:'order', kind:'plan', id:key(4)});
+    await f.action({op:'paid', stars:150, charge:'paid', id:key(4)});
+    assert.equal((await f.action(link)).ok,true);
+    const path = 'login?access=42.'+key(7);
+    const login = await request(path);
+    assert.equal(login.status,303);
+    assert.equal((await request(path)).status,403);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal(await request('stream', cookie),null);
+    await f.action({op:'refund',charge:'paid'});
+    assert.equal((await request('stream',cookie)).status,403);
+  } finally { f.close(); }
 });
 
 test('purchase and account commands open private menus, while navigation edits the same message', async () => {
@@ -282,18 +284,18 @@ test('purchase and account commands open private menus, while navigation edits t
   } }, 900);
   try {
     await billingNotice(f.env, 42, 'fa', 'quota');
-    assert.match(sent.at(-1).body.text, /۲۰۰ مگ دانلود رایگان/);
+    assert.match(sent.at(-1).body.text, /اشتراک فعال/);
     assert.deepEqual(sent.at(-1).body.reply_markup.inline_keyboard.map(row => row.map(b => b.callback_data)), [['billing:plan']]);
     await billingNotice(f.env, 42, 'en', 'noTime');
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].callback_data, 'billing:hours:1');
-    await billingNotice(f.env, 42, 'en', 'exhausted', -100);
+    await billingNotice(f.env, 42, 'en', 'quota', -100);
     assert.equal(sent.at(-1).body.reply_markup.inline_keyboard[0][0].url, 'https://t.me/testbot?start=buy');
     sent.length = 0;
     await command('/account@testbot', -100);
     assert.equal(sent.length, 0);
     await command('/account@testbot');
     assert.equal(sent.at(-1).method, 'sendMessage');
-    assert.match(sent.at(-1).body.text, /۲۰۰ مگ/);
+    assert.match(sent.at(-1).body.text, /اشتراک فعال/);
     assert.match(sent.at(-1).body.text, /۰ ثانیه/);
     assert.equal(sent.at(-1).body.entities[0].type, 'bold');
     await click('billing:plan');

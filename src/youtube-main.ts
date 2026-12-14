@@ -658,8 +658,7 @@ export class YoutubeDownloadWorkflow extends WorkflowEntrypoint<Env, YoutubeDown
       const allowed = await step.do("check download allowance", async () => {
         const account = await billingAction<BillingAccount>(this.env, job.userId, { op: "account" });
         const active = account.expires > Date.now();
-        const issue = !active && job.source === "pornhub" ? "adult" : !active && job.subtitle ? "needPlan" :
-          job.subtitle && !account.seconds ? "noTime" : !active && !account.bytes ? "quota" : undefined;
+        const issue = !active ? "quota" : job.subtitle && !account.seconds ? "noTime" : undefined;
         if (!issue) return true;
         await billingNotice(this.env, job.userId, job.language!, issue, job.chatId);
         await trackJob(this.env, job, "failed");

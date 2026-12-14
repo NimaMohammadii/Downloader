@@ -53,7 +53,7 @@ function requiresMembership(state: MembershipState): boolean {
 }
 
 // Only download links/commands activate first-link mode. Plain text and /start do not.
-function isDownloadRequest(message: any): boolean {
+export function isDownloadRequest(message: any): boolean {
   const text = String(message?.text || message?.caption || "");
   if (parseRedditUrl(text) || /^\/reddit(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) return true;
   if (parseBandcampUrl(text) || /^\/bandcamp(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) return true;

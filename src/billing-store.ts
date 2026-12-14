@@ -1,7 +1,6 @@
-export const DAILY_DOWNLOAD_BYTES = 200_000_000;
-export const PLAN_STARS = 60;
+export const PLAN_STARS = 150;
 export const SUBTITLE_HOUR_STARS = 35;
-export const PLAN_TOMAN = 230_000;
+export const PLAN_TOMAN = 400_000;
 export const SUBTITLE_HOUR_TOMAN = 132_500;
 export const MAX_TOMAN_HOURS = Math.floor(Number.MAX_SAFE_INTEGER / SUBTITLE_HOUR_TOMAN);
 export const MAX_EXTRA_HOURS = Math.floor(Number.MAX_SAFE_INTEGER / 3600);
@@ -15,7 +14,7 @@ type Purchase = { id: string; kind: "plan" | "hours"; hours: number; stars: numb
 type Hold = { id: string; kind: "bytes" | "seconds"; amount: number; day: string; created: number; until: number; state: string };
 type TomanOrder = { id: string; kind: "plan" | "hours"; hours: number; amount: number };
 type Receipt = TomanOrder & { digest: string; status: string; created: number };
-export type BillingAccount = { expires: number; bytes: number; seconds: number; exhausted: boolean };
+export type BillingAccount = { expires: number; seconds: number };
 
 export async function billingStore(request: Request, storage: DurableObjectStorage): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -53,15 +52,9 @@ export async function billingStore(request: Request, storage: DurableObjectStora
   const grants = () => sql.exec<Purchase>(
     "SELECT * FROM billing_purchases WHERE charge IS NOT NULL AND refunded=0 AND starts<=? AND (expires=0 OR expires>?) AND seconds>0 ORDER BY CASE WHEN expires=0 THEN 1 ELSE 0 END, expires, created",
     now, now).toArray();
-  const usage = () => sql.exec<{ committed: number; used: number }>(
-    `SELECT COALESCE(SUM(amount),0) AS committed,
-            COALESCE(SUM(CASE WHEN state='used' THEN amount ELSE 0 END),0) AS used
-     FROM billing_holds WHERE day=? AND kind='bytes' AND (state='used' OR (state='held' AND until>?))`, day, now).one();
-  const account = (): BillingAccount => {
-    const { committed, used } = usage();
-    return { expires: enabled(), bytes: Math.max(0, DAILY_DOWNLOAD_BYTES - committed),
-      seconds: grants().reduce((sum, grant) => sum + grant.seconds, 0), exhausted: used >= DAILY_DOWNLOAD_BYTES };
-  };
+  const account = (): BillingAccount => ({
+    expires: enabled(), seconds: grants().reduce((sum, grant) => sum + grant.seconds, 0),
+  });
   const id = body.id || "";
   const validId = /^[a-f0-9]{32}$/.test(id);
   const validCharge = typeof body.charge === "string" && body.charge.length > 0 && body.charge.length <= 256;
@@ -70,6 +63,26 @@ export async function billingStore(request: Request, storage: DurableObjectStora
     sql.exec("UPDATE billing_purchases SET charge=?,starts=?,expires=?,seconds=? WHERE id=?",
       charge, starts, kind === "plan" ? starts + PLAN_PERIOD : 0, hours * 3600, orderId);
   };
+  if (body.op.startsWith("web-")) {
+    if (!validId || enabled() <= now) return Response.json({ ok: false });
+    sql.exec("CREATE TABLE IF NOT EXISTS web_access (token TEXT PRIMARY KEY, kind TEXT, expires INTEGER)");
+    return Response.json(storage.transactionSync(() => {
+      if (body.op === "web-check") {
+        return { ok: !!sql.exec("SELECT 1 FROM web_access WHERE token=? AND kind='session' AND expires>?", id, now).toArray().length };
+      }
+      sql.exec("DELETE FROM web_access WHERE expires<=?", now);
+      if (body.op === "web-link") {
+        sql.exec("INSERT INTO web_access VALUES (?,'link',?)", id, now + 5 * 60_000);
+        return { ok: true };
+      }
+      if (body.op !== "web-login" || !sql.exec("SELECT 1 FROM web_access WHERE token=? AND kind='link'", id).toArray().length)
+        return { ok: false };
+      const session = crypto.randomUUID().replace(/-/g, "");
+      sql.exec("DELETE FROM web_access WHERE token=?", id);
+      sql.exec("INSERT INTO web_access VALUES (?,'session',?)", session, now + DAY);
+      return { ok: true, session };
+    }));
+  }
   if (body.op.startsWith("toman-")) {
     sql.exec(`CREATE TABLE IF NOT EXISTS toman_receipts (
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, hours INTEGER NOT NULL, amount INTEGER NOT NULL,
@@ -171,7 +184,7 @@ export async function billingStore(request: Request, storage: DurableObjectStora
       const order = sql.exec<Purchase>("SELECT * FROM billing_purchases WHERE id=?", id).toArray()[0];
       if (!order || order.stars !== body.stars) return { ok: false };
       if (body.op === "checkout") return { ok: !order.charge && order.created > now - DAY &&
-        (order.kind === "plan" || enabled() > now) };
+        (order.kind === "plan" ? order.stars === PLAN_STARS : enabled() > now) };
       if (!validCharge) return { ok: false };
       if (order.charge) return { ok: order.charge === body.charge, changed: false };
       grant(id, order.kind, order.hours, body.charge!);
@@ -180,10 +193,10 @@ export async function billingStore(request: Request, storage: DurableObjectStora
     if (body.op === "hold" && validId && (body.kind === "bytes" || body.kind === "seconds") &&
         Number.isSafeInteger(body.amount) && body.amount! > 0) {
       const amount = body.amount!;
-      if (body.kind === "bytes" && enabled() > now) return { ok: true, unlimited: true };
-      const credits = body.kind === "seconds" ? grants() : [];
-      if (body.kind === "bytes" ? amount > DAILY_DOWNLOAD_BYTES - usage().committed :
-        enabled() <= now || amount > credits.reduce((sum, grant) => sum + grant.seconds, 0)) return { ok: false };
+      if (enabled() <= now) return { ok: false };
+      if (body.kind === "bytes") return { ok: true, unlimited: true };
+      const credits = grants();
+      if (amount > credits.reduce((sum, grant) => sum + grant.seconds, 0)) return { ok: false };
       sql.exec("INSERT INTO billing_holds VALUES (?,?,?,?,?,?,'held')", id, body.kind, amount, day, now, now + HOLD_PERIOD);
       let left = amount;
       for (const grant of credits) {
@@ -205,10 +218,6 @@ export async function billingStore(request: Request, storage: DurableObjectStora
       const amount = hold.kind === "bytes" && Number.isSafeInteger(body.amount) && body.amount! > 0
         ? Math.min(body.amount!, hold.amount) : hold.amount;
       sql.exec("UPDATE billing_holds SET state=?, amount=? WHERE id=?", body.op === "use" ? "used" : "released", amount, id);
-      if (body.op === "use" && hold.kind === "bytes" && hold.day === day && enabled() <= now) {
-        const { used } = usage();
-        return { ok: true, changed: true, exhausted: used >= DAILY_DOWNLOAD_BYTES && used - amount < DAILY_DOWNLOAD_BYTES };
-      }
       return { ok: true, changed: true, seconds: account().seconds };
     }
     return { ok: false };

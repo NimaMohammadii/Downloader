@@ -1,12 +1,12 @@
 import { instagramDmManagement, instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
-import { handleBillingUpdate, reviewTomanReceipt } from "./billing";
+import { blockUnpaidDownload, checkWebAccess, handleBillingUpdate, reviewTomanReceipt } from "./billing";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
 import { enforceRestriction } from "./restrictions";
 import { parseBandcampUrl, bandcampFailureDiagnostic } from "./bandcamp";
 import { publicError } from "./public-errors";
 import { handleBroadcastUpdate } from "./broadcast";
-import { handleInstagramVisit, enforceMembership } from "./membership";
+import { isDownloadRequest, handleInstagramVisit, enforceMembership } from "./membership";
 import { ADMIN_USER_ID, PUBLIC_ERROR_MESSAGE, telegramTextMotion, telegramCustomEmoji, type AdminStatsEnv } from "./admin";
 import youtubeWorker, { queueInstagramDm } from "./youtube-main";
 export { AdminStatsStore, DownloadPool, YoutubeDownloaderContainer, YoutubeDownloadWorkflow } from "./youtube-main";
@@ -82,6 +82,8 @@ const appWorker = {
     const instagramVisit = await handleInstagramVisit(request, env);
     if (instagramVisit) return instagramVisit;
 
+    const denied = await checkWebAccess(request, env);
+    if (denied) return denied;
     const webResponse = await handleWebAppRequest(request, env);
     if (webResponse) {
       return (webResponse.headers.get("content-type") || "").includes("text/html") && request.method !== "HEAD"
@@ -144,8 +146,13 @@ export default {
       return await withUserLanguage(env, actorId, async () => {
         const toman = update?.callback_query && await reviewTomanReceipt(env, update.callback_query, ADMIN_USER_ID);
         if (toman) return toman;
-        const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID);
+        const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID, new URL(request.url).origin);
         if (billing) return billing;
+        if (update && (isDownloadRequest(update.message) ||
+            /^(?:ytq|msc|iga|igm|igs|soa|bcq|msd|mss)\|/.test(update.callback_query?.data || ""))) {
+          const blocked = await blockUnpaidDownload(env, update);
+          if (blocked) return blocked;
+        }
         const instagram = update && await instagramDmManagement(env, update);
         return instagram || appWorker.fetch(request, env, ctx);
       });
