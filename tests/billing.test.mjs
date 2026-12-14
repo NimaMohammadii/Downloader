@@ -9,7 +9,7 @@ const { outputFiles } = await build({ stdin: { contents: 'export * from "./src/b
     plugin.onResolve({ filter: /^\.\/localization$/ }, args => ({ path: args.path, namespace: 'stub' }));
     plugin.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'let language="fa"; export const setFixtureLanguage=value=>{language=value}; export const currentLanguage=()=>language; export const userLanguage=async()=>"fa"; export const isLanguage=v=>["fa","en","ru"].includes(v);' }));
   } }] });
-const { blockUnpaidDownload, checkWebAccess, billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt, setFixtureLanguage } =
+const { blockUnpaidDownload, billingStore, handleBillingUpdate, sendWithinAllowance, billingNotice, finishUsage, reviewTomanReceipt, setFixtureLanguage } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 function fixture() {
@@ -246,28 +246,6 @@ test('a receipt submitted before checkout closed can still be approved once by t
     await approve(owner); await approve(owner);
     assert.equal((await f.action({ op: 'account' })).seconds, 3600);
   } finally { globalThis.fetch = originalFetch; f.close(); }
-});
-
-test('web access requires a one-use login link and ends on refund', async () => {
-  const f = fixture();
-  const request = (path, cookie='') => checkWebAccess(new Request('https://test/web/'+path,{headers:{cookie}}), f.env);
-  try {
-    for (const path of ['api/metadata','api/start','api/watch','file','stream','subtitle'])
-      assert.equal((await request(path)).status,403);
-    const link = {op:'web-link', id:key(7)};
-    assert.equal((await f.action(link)).ok,false);
-    await f.action({op:'order', kind:'plan', id:key(4)});
-    await f.action({op:'paid', stars:150, charge:'paid', id:key(4)});
-    assert.equal((await f.action(link)).ok,true);
-    const path = 'login?access=42.'+key(7);
-    const login = await request(path);
-    assert.equal(login.status,303);
-    assert.equal((await request(path)).status,403);
-    const cookie = login.headers.get('set-cookie').split(';')[0];
-    assert.equal(await request('stream', cookie),null);
-    await f.action({op:'refund',charge:'paid'});
-    assert.equal((await request('stream',cookie)).status,403);
-  } finally { f.close(); }
 });
 
 test('purchase and account commands open private menus, while navigation edits the same message', async () => {

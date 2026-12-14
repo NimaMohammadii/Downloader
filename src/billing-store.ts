@@ -63,26 +63,6 @@ export async function billingStore(request: Request, storage: DurableObjectStora
     sql.exec("UPDATE billing_purchases SET charge=?,starts=?,expires=?,seconds=? WHERE id=?",
       charge, starts, kind === "plan" ? starts + PLAN_PERIOD : 0, hours * 3600, orderId);
   };
-  if (body.op.startsWith("web-")) {
-    if (!validId || enabled() <= now) return Response.json({ ok: false });
-    sql.exec("CREATE TABLE IF NOT EXISTS web_access (token TEXT PRIMARY KEY, kind TEXT, expires INTEGER)");
-    return Response.json(storage.transactionSync(() => {
-      if (body.op === "web-check") {
-        return { ok: !!sql.exec("SELECT 1 FROM web_access WHERE token=? AND kind='session' AND expires>?", id, now).toArray().length };
-      }
-      sql.exec("DELETE FROM web_access WHERE expires<=?", now);
-      if (body.op === "web-link") {
-        sql.exec("INSERT INTO web_access VALUES (?,'link',?)", id, now + 5 * 60_000);
-        return { ok: true };
-      }
-      if (body.op !== "web-login" || !sql.exec("SELECT 1 FROM web_access WHERE token=? AND kind='link'", id).toArray().length)
-        return { ok: false };
-      const session = crypto.randomUUID().replace(/-/g, "");
-      sql.exec("DELETE FROM web_access WHERE token=?", id);
-      sql.exec("INSERT INTO web_access VALUES (?,'session',?)", session, now + DAY);
-      return { ok: true, session };
-    }));
-  }
   if (body.op.startsWith("toman-")) {
     sql.exec(`CREATE TABLE IF NOT EXISTS toman_receipts (
       id TEXT PRIMARY KEY, kind TEXT NOT NULL, hours INTEGER NOT NULL, amount INTEGER NOT NULL,

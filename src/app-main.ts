@@ -1,5 +1,5 @@
 import { instagramDmManagement, instagramDmRequest, type InstagramDmEnv } from "./zernio-instagram";
-import { blockUnpaidDownload, checkWebAccess, handleBillingUpdate, reviewTomanReceipt } from "./billing";
+import { blockUnpaidDownload, handleBillingUpdate, reviewTomanReceipt } from "./billing";
 import { recordLanguagePresence } from "./language-admin-store";
 import { handleLanguageUpdate, withUserLanguage } from "./localization";
 import { enforceRestriction } from "./restrictions";
@@ -11,15 +11,9 @@ import { ADMIN_USER_ID, PUBLIC_ERROR_MESSAGE, telegramTextMotion, telegramCustom
 import youtubeWorker, { queueInstagramDm } from "./youtube-main";
 export { AdminStatsStore, DownloadPool, YoutubeDownloaderContainer, YoutubeDownloadWorkflow } from "./youtube-main";
 export { WebAppContainer } from "./web-app";
-import { handleWebAppRequest, type WebAppContainer } from "./web-app";
-import { MINI_APP_HTML } from "./mini-app-ui";
-import { applyWebBackground } from "./web-mesh-background";
-import { applyWebViewport } from "./web-viewport";
-
 type Env = Partial<AdminStatsEnv> & InstagramDmEnv & {
   BOT_TOKEN: string;
   YOUTUBE_DOWNLOAD_WORKFLOW: Parameters<typeof queueInstagramDm>[0]["YOUTUBE_DOWNLOAD_WORKFLOW"];
-  WEB_APP_CONTAINER: DurableObjectNamespace<WebAppContainer>;
   WEBHOOK_SECRET?: string;
   TOMAN_CARD_NUMBER?: string;
   MEMBERSHIP_CHANNEL?: string;
@@ -29,47 +23,6 @@ type Env = Partial<AdminStatsEnv> & InstagramDmEnv & {
   INSTAGRAM_MID?: string;
   INSTAGRAM_IG_DID?: string;
 };
-
-function htmlResponse(request: Request, html: string): Response {
-  const headers = new Headers({
-    "content-type": "text/html; charset=utf-8",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-  });
-  const response = new Response(request.method === "HEAD" ? null : html, { headers });
-  return request.method === "HEAD"
-    ? response
-    : applyWebViewport(applyWebBackground(response));
-}
-
-function disabledContainerResponse(request: Request): Response {
-  const url = new URL(request.url);
-  const isApi = url.pathname.includes("/api/");
-  if (isApi) {
-    return Response.json(
-      {
-        ok: false,
-        message: PUBLIC_ERROR_MESSAGE,
-      },
-      {
-        status: 503,
-        headers: {
-          "cache-control": "no-store",
-          "x-content-type-options": "nosniff",
-        },
-      },
-    );
-  }
-  return new Response(PUBLIC_ERROR_MESSAGE, {
-    status: 503,
-    headers: {
-      "cache-control": "no-store",
-      "content-type": "text/plain; charset=utf-8",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
 
 const appWorker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -81,25 +34,6 @@ const appWorker = {
     if (instagramDm) return instagramDm;
     const instagramVisit = await handleInstagramVisit(request, env);
     if (instagramVisit) return instagramVisit;
-
-    const denied = await checkWebAccess(request, env);
-    if (denied) return denied;
-    const webResponse = await handleWebAppRequest(request, env);
-    if (webResponse) {
-      return (webResponse.headers.get("content-type") || "").includes("text/html") && request.method !== "HEAD"
-        ? applyWebViewport(applyWebBackground(webResponse)) : webResponse;
-    }
-
-    if (
-      (url.pathname === "/mini-app" || url.pathname === "/mini-app/") &&
-      (request.method === "GET" || request.method === "HEAD")
-    ) {
-      return htmlResponse(request, MINI_APP_HTML);
-    }
-
-    if (url.pathname.startsWith("/mini-app/")) {
-      return disabledContainerResponse(request);
-    }
 
     const languageResponse = await handleLanguageUpdate(request, env);
     if (languageResponse) return languageResponse;
@@ -126,7 +60,12 @@ const appWorker = {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const trustedWebhook = new URL(request.url).pathname === "/telegram/webhook" && env.WEBHOOK_SECRET &&
+    const path = new URL(request.url).pathname;
+    // Reject even previously issued download URLs before session or container access.
+    if (path === "/" || /^\/(?:app|web|mini-app)(?:\/|$)/i.test(path)) {
+      return new Response(null, { status: 410, headers: { "cache-control": "no-store" } });
+    }
+    const trustedWebhook = path === "/telegram/webhook" && env.WEBHOOK_SECRET &&
       request.headers.get("x-telegram-bot-api-secret-token") === env.WEBHOOK_SECRET;
     const update = trustedWebhook ? await request.clone().json().catch(() => null) as any : null;
     try {
@@ -146,7 +85,7 @@ export default {
       return await withUserLanguage(env, actorId, async () => {
         const toman = update?.callback_query && await reviewTomanReceipt(env, update.callback_query, ADMIN_USER_ID);
         if (toman) return toman;
-        const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID, new URL(request.url).origin);
+        const billing = update && await handleBillingUpdate(env, update, ADMIN_USER_ID);
         if (billing) return billing;
         if (update && (isDownloadRequest(update.message) ||
             /^(?:ytq|msc|iga|igm|igs|soa|bcq|msd|mss)\|/.test(update.callback_query?.data || ""))) {

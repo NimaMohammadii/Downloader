@@ -175,7 +175,7 @@ function invoiceId(payload: unknown, userId: number): string | undefined {
   return m && Number(m[1]) === userId ? m[2] : undefined;
 }
 
-export async function handleBillingUpdate(env: BillingEnv, update: Update, owner: number, origin?: string): Promise<Response | null> {
+export async function handleBillingUpdate(env: BillingEnv, update: Update, owner: number): Promise<Response | null> {
   const callback = update?.callback_query;
   const message = update?.message;
   const checkout = update?.pre_checkout_query;
@@ -268,16 +268,8 @@ export async function handleBillingUpdate(env: BillingEnv, update: Update, owner
       const account = await billingAction<BillingAccount>(env, id, { op: "account" });
       const active = account.expires > Date.now();
       const usage = active ? labels.unlimited : labels.quota;
-      const web: MenuButton[][] = [];
-      if (active && origin) {
-        const token = newId();
-        const link = await billingAction<BillingReply>(env, id, { op: "web-link", id: token });
-        if (link.ok) web.push([{ text: { fa: "ورود به وب", en: "Open web player", ru: "Открыть веб-плеер" }[language],
-          url: new URL(`/web/login?access=${id}.${token}`, origin).href }]);
-      }
       await menu(`${labels.account}\n\n${usage}\n${labels.subtitle} · ${subtitleTime(account.seconds, language)}`, [
         ...purchaseButton(language, false).inline_keyboard,
-        ...web,
         ...(active ? purchaseButton(language, true).inline_keyboard : []),
       ]);
     } else if (entry === "paysupport" && command?.[2]?.trim()) {
@@ -432,25 +424,4 @@ export async function blockUnpaidDownload(env: BillingEnv, update: Update): Prom
   if (query) await telegram(env, "answerCallbackQuery", { callback_query_id: query.id }).catch(() => {});
   await billingNotice(env, id, currentLanguage(), "quota", chat);
   return Response.json({ ok: true });
-}
-
-export async function checkWebAccess(request: Request, env: BillingEnv): Promise<Response | null> {
-  const url = new URL(request.url);
-  if (!url.pathname.startsWith("/web/")) return null;
-  const login = url.pathname === "/web/login" && request.method === "GET";
-  const cookie = "__Host-downloader_plan";
-  const access = login ? url.searchParams.get("access")
-    : request.headers.get("cookie")?.split(";").map(v => v.trim()).find(v => v.startsWith(cookie + "="))?.slice(cookie.length + 1);
-  const match = /^([1-9]\d{0,15})\.([a-f0-9]{32})$/.exec(access || "");
-  const headers = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
-  if (match && Number.isSafeInteger(Number(match[1]))) {
-    const result = await billingAction<{ ok: boolean; session?: string }>(env, Number(match[1]),
-      { op: login ? "web-login" : "web-check", id: match[2] });
-    if (result.ok && !login) return null;
-    if (result.ok && result.session) return new Response(null, { status: 303, headers: {
-      ...headers, location: "/app", "set-cookie": `${cookie}=${match[1]}.${result.session}; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`,
-    } });
-  }
-  const message = "Subscription required. Open /account in the Telegram bot for a new web link or /buy to subscribe.";
-  return login ? new Response(message, { status: 403, headers }) : Response.json({ ok: false, message }, { status: 403, headers });
 }

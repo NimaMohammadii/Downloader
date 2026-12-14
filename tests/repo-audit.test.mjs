@@ -137,3 +137,19 @@ test('unexpected request failures return only the public error message', async()
   assert.ok(body.message.includes('بررسی و پیگیری'));
   assert.ok(!JSON.stringify(body).includes('PRIVATE_INTERNAL_CAUSE'));
 });
+
+test('retired web and Mini App routes reject old sessions before reaching storage or containers', async () => {
+  const env = new Proxy({}, {get(){throw new Error('unexpected binding access');}});
+  for (const path of ['/', '/app', '/app/', '/mini-app', '/mini-app/api/start', '/mini-app/file',
+    '/web/login?access=old', '/web/api/metadata', '/web/api/start', '/web/api/watch',
+    '/web/stream?sig=old', '/web/file?sig=old', '/web/subtitle', '/web/anything']) {
+    for (const method of ['GET', 'HEAD', 'POST']) {
+      const response = await worker.fetch(new Request('https://worker'+path, {
+        method, headers: {cookie:'__Host-downloader_plan=old; __Host-vexa_session=old',range:'bytes=0-99'},
+      }), env, {});
+      assert.equal(response.status,410,method+' '+path);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.equal(await response.text(),'');
+    }
+  }
+});
